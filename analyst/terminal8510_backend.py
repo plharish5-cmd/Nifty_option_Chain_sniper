@@ -9104,10 +9104,57 @@ class QuantTerminalBackend:
                             # v2.0.44 "+40 then trail" — RUNTIME wiring (ChatGPT review P1#1). Only the
                             # 8 EMA Prototype trails; Stage 2/3 keep the fixed target below. When the
                             # toggle is off, the Prototype also uses the fixed target (identical to before).
-                            proto_trail_on = sid_pos.startswith("EMA8_PROTOTYPE") and bool(
+                            is_proto1hr_trail = sid_pos.startswith("EMA8_PROTOTYPE_1HR")
+                            is_proto15_trail = sid_pos.startswith("EMA8_PROTOTYPE") and not is_proto1hr_trail
+                            proto1hr_trail_on = is_proto1hr_trail and bool(
+                                (self.scanner_cfg.get("ema8_prototype_1hr") or {}).get(
+                                    "trail_after_target_enabled", True
+                                )
+                            )
+                            proto_trail_on = is_proto15_trail and bool(
                                 (self.scanner_cfg.get("ema8_prototype") or {}).get("trail_after_target_enabled", True)
                             )
-                            if proto_trail_on:
+                            if proto1hr_trail_on:
+                                from analyst.ema8_prototype_1hr_8510 import prototype_trail_tick
+
+                                pid = str(p.get("position_id") or "")
+                                armed = bool(int(p.get("spot_trail_armed") or 0))
+                                if not hasattr(self, "_proto1hr_trail_bar_ts"):
+                                    self._proto1hr_trail_bar_ts = {}
+                                bar = self._latest_closed_1h_bar()
+                                use_bar = None
+                                if armed and bar and pid and int(bar["ts"]) != int(
+                                    self._proto1hr_trail_bar_ts.get(pid, 0)
+                                ):
+                                    use_bar = bar
+                                p1hr_cfg = self.scanner_cfg.get("ema8_prototype_1hr") or {}
+                                new_sl, new_armed, hit, hit_reason = prototype_trail_tick(
+                                    is_long=is_long_spot,
+                                    spot_entry=spot_ent,
+                                    spot_idx=spot_idx,
+                                    trigger_level=spot_tgt,
+                                    stop_level=spot_sl,
+                                    armed=armed,
+                                    bar=use_bar,
+                                    move_to_breakeven=bool(p1hr_cfg.get("trail_move_to_breakeven", True)),
+                                    confirming_color_only=bool(
+                                        p1hr_cfg.get("trail_confirming_color_only", True)
+                                    ),
+                                )
+                                if hit:
+                                    should_close = True
+                                    exit_reason = hit_reason
+                                else:
+                                    if new_armed and use_bar:
+                                        self._proto1hr_trail_bar_ts[pid] = int(use_bar["ts"])
+                                    if (new_armed != armed) or (abs(new_sl - spot_sl) > 1e-6):
+                                        cur.execute(
+                                            "UPDATE positions SET spot_stop_level=?, spot_trail_armed=? WHERE position_id=?",
+                                            (new_sl, 1 if new_armed else 0, pid),
+                                        )
+                                        p["spot_stop_level"] = new_sl
+                                        p["spot_trail_armed"] = 1 if new_armed else 0
+                            elif proto_trail_on:
                                 from analyst.ema8_prototype_8510 import prototype_trail_tick
 
                                 pid = str(p.get("position_id") or "")
@@ -11465,6 +11512,38 @@ class QuantTerminalBackend:
             }
         except Exception as exc:
             log.debug("Latest 15m bar unavailable: %s", exc)
+            return None
+
+    def _latest_closed_1h_bar(self) -> Optional[Dict[str, float]]:
+        """Latest COMPLETED NSE 1H bar (iloc[-2]) for 1HR Prototype post-+40 trail."""
+        if not Path(self.market_db).exists():
+            return None
+        try:
+            with sqlite3.connect(f"file:{self.market_db}?mode=ro", uri=True, timeout=3) as conn:
+                q = """
+                    SELECT ts, o, h, l, c FROM candles_1m
+                    WHERE sec_id='13' ORDER BY ts DESC LIMIT ?
+                """
+                df = pd.read_sql_query(q, conn, params=(EMA_WARMUP_1M_BARS,))
+            if df.empty:
+                return None
+            df = df.iloc[::-1]
+            df["dt"] = pd.to_datetime(df["ts"], unit="s", utc=True).dt.tz_convert("Asia/Kolkata")
+            b1h = resample_nse_1h(
+                df.set_index("dt").rename(columns={"o": "open", "h": "high", "l": "low", "c": "close"})
+            )
+            if len(b1h) < 2:
+                return None
+            row = b1h.iloc[-2]
+            return {
+                "open": float(row["open"]),
+                "high": float(row["high"]),
+                "low": float(row["low"]),
+                "close": float(row["close"]),
+                "ts": int(b1h.index[-2].timestamp()),
+            }
+        except Exception as exc:
+            log.debug("Latest 1H bar unavailable: %s", exc)
             return None
 
     def _backtest_flagship_signals_at_bar(
