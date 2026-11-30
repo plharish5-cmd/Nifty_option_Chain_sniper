@@ -3786,6 +3786,8 @@ class QuantTerminalBackend:
                     ("exit_reason", "TEXT DEFAULT ''"),
                     ("partial_step", "INTEGER DEFAULT 0"),
                     ("remaining_qty", "INTEGER DEFAULT 0"),
+                    ("c2c_armed", "INTEGER DEFAULT 0"),
+                    ("spot_mfe_pts", "REAL DEFAULT 0.0"),
                     ("placed_by", "TEXT DEFAULT 'AUTO ALGO 🤖'"),
                     ("source", "TEXT DEFAULT 'AUTO ALGO 🤖'"),
                     ("strategy_setup", "TEXT DEFAULT 'Manual — No Strategy'"),
@@ -8947,6 +8949,7 @@ class QuantTerminalBackend:
             rows = cur.execute("SELECT * FROM positions WHERE status IN ('OPEN', 'EXIT_PENDING', 'EXIT_FAILED') ORDER BY entry_time DESC").fetchall()
             now_dt = datetime.now(IST)
             resume: List[Tuple[Dict[str, Any], str, Optional[float]]] = []
+            resume_partial: List[Tuple[Dict[str, Any], str, Optional[float], int]] = []
             for r in rows:
                 p = dict(r)
                 pos_status = str(p.get("status", "OPEN")).upper()
@@ -9047,8 +9050,63 @@ class QuantTerminalBackend:
                         strategy_id=str(p.get("strategy_id") or ""),
                         symbol=str(p.get("symbol") or ""),
                     )
-                    if spot_ent > 0 and spot_tgt > 0 and spot_sl > 0:
-                        sid_pos = str(p.get("strategy_id") or "").upper()
+                    sid_pos = str(p.get("strategy_id") or "").upper()
+                    if sid_pos.startswith("EMA8_PROTOTYPE_1HR") and spot_ent > 0:
+                        from analyst.ema8_prototype_1hr_8510 import load_ema8_prototype_1hr_cfg
+                        from analyst.ema8_prototype_1hr_exit_8510 import infer_lot_size, proto1hr_exit_tick
+                        from analyst.lane_live_routing_8510 import order_will_be_paper
+
+                        p1cfg = load_ema8_prototype_1hr_cfg(self.scanner_cfg)
+                        rem = int(p.get("remaining_qty") or qty or 0)
+                        lot_sz = infer_lot_size(p)
+                        is_paper_pos = not self._position_live_filled(p) or order_will_be_paper(
+                            self, sid_pos
+                        )
+                        tick = proto1hr_exit_tick(
+                            is_long=is_long_spot,
+                            entry=entry,
+                            ltp=ltp,
+                            spot_entry=spot_ent,
+                            spot_idx=spot_idx,
+                            cfg=p1cfg,
+                            is_paper=is_paper_pos,
+                            c2c_armed=bool(int(p.get("c2c_armed") or p.get("spot_trail_armed") or 0)),
+                            partial_step=int(p.get("partial_step") or 0),
+                            remaining_qty=rem,
+                            lot_size=lot_sz,
+                            highest_ltp=highest_ltp,
+                            spot_mfe_pts=float(p.get("spot_mfe_pts") or 0.0),
+                        )
+                        status = dict(self.strategy_status.get("ema8_prototype_1hr") or {})
+                        status["c2c_armed_open"] = tick.c2c_armed
+                        status["risk_status_line"] = status.get("risk_status_line") or status.get("desc")
+                        if tick.c2c_armed:
+                            status["c2c_banner"] = "C2C +4PT ARMED"
+                        self.strategy_status["ema8_prototype_1hr"] = status
+                        p["c2c_armed_display"] = tick.c2c_armed
+                        cur.execute(
+                            """
+                            UPDATE positions SET highest_ltp=?, c2c_armed=?, spot_mfe_pts=?,
+                            partial_step=?, spot_trail_armed=?
+                            WHERE position_id=?
+                            """,
+                            (
+                                tick.highest_ltp,
+                                1 if tick.c2c_armed else 0,
+                                tick.spot_mfe_pts,
+                                tick.partial_step,
+                                1 if tick.c2c_armed else 0,
+                                p["position_id"],
+                            ),
+                        )
+                        if tick.partial_qty > 0 and tick.exit_reason and not tick.should_close:
+                            resume_partial.append(
+                                (dict(p), tick.exit_reason, spot_idx if spot_idx > 0 else None, tick.partial_qty)
+                            )
+                        elif tick.should_close:
+                            should_close = True
+                            exit_reason = tick.exit_reason or "PROTO1HR_EXIT"
+                    elif spot_ent > 0 and spot_tgt > 0 and spot_sl > 0:
                         use_rev_trail = sid_pos.startswith("CROSSOVER") and bool(
                             int(p.get("reversal_candle_trail") or 0)
                         )
@@ -9104,8 +9162,10 @@ class QuantTerminalBackend:
                             # v2.0.44 "+40 then trail" — RUNTIME wiring (ChatGPT review P1#1). Only the
                             # 8 EMA Prototype trails; Stage 2/3 keep the fixed target below. When the
                             # toggle is off, the Prototype also uses the fixed target (identical to before).
-                            is_proto1hr_trail = sid_pos.startswith("EMA8_PROTOTYPE_1HR")
-                            is_proto15_trail = sid_pos.startswith("EMA8_PROTOTYPE") and not is_proto1hr_trail
+                            is_proto1hr_trail = False  # 1HR exits via proto1hr_exit_tick (GTT / C2C / 100pt SL)
+                            is_proto15_trail = sid_pos.startswith("EMA8_PROTOTYPE") and not sid_pos.startswith(
+                                "EMA8_PROTOTYPE_1HR"
+                            )
                             proto1hr_trail_on = is_proto1hr_trail and bool(
                                 (self.scanner_cfg.get("ema8_prototype_1hr") or {}).get(
                                     "trail_after_target_enabled", True
@@ -9202,27 +9262,46 @@ class QuantTerminalBackend:
                                 should_close = True
                                 exit_reason = "SPOT_SL_HIT"
                 if is_proto_pos and not should_close:
-                    # Owner spec: the 8 EMA Prototype squares off at its own time (15:15 by default);
-                    # Stage 2/3/Reversal keep the global eod time.
-                    if str(p.get("strategy_id") or "").upper().startswith("EMA8_PROTOTYPE"):
+                    sid_eod = str(p.get("strategy_id") or "").upper()
+                    if sid_eod.startswith("EMA8_PROTOTYPE_1HR"):
+                        proto_eod_hm = str(
+                            (self.scanner_cfg.get("ema8_prototype_1hr") or {}).get("square_off_time")
+                            or self.cfg.get("eod_square_off_time", "15:20")
+                        ).strip()[:5]
+                        if now_dt.strftime("%H:%M") >= proto_eod_hm:
+                            should_close = True
+                            exit_reason = f"EOD_SQUARE_OFF_{proto_eod_hm}"
+                    elif sid_eod.startswith("EMA8_PROTOTYPE"):
                         proto_eod_hm = str(
                             (self.scanner_cfg.get("ema8_prototype") or {}).get("square_off_time")
                             or self.cfg.get("eod_square_off_time", "15:20")
                         ).strip()[:5]
+                        if now_dt.strftime("%H:%M") >= proto_eod_hm:
+                            should_close = True
+                            exit_reason = f"EOD_SQUARE_OFF_{proto_eod_hm}"
+                        else:
+                            init_tgt = float(p.get("initial_target") or target)
+                            init_sl = float(p.get("initial_sl") or sl)
+                            if ltp >= init_tgt:
+                                should_close = True
+                                exit_reason = "OPTION_TARGET_HIT"
+                            elif ltp <= init_sl:
+                                should_close = True
+                                exit_reason = "OPTION_SL_HIT"
                     else:
                         proto_eod_hm = str(self.cfg.get("eod_square_off_time", "15:20")).strip()[:5]
-                    if now_dt.strftime("%H:%M") >= proto_eod_hm:
-                        should_close = True
-                        exit_reason = f"EOD_SQUARE_OFF_{proto_eod_hm}"
-                    else:
-                        init_tgt = float(p.get("initial_target") or target)
-                        init_sl = float(p.get("initial_sl") or sl)
-                        if ltp >= init_tgt:
+                        if now_dt.strftime("%H:%M") >= proto_eod_hm:
                             should_close = True
-                            exit_reason = "OPTION_TARGET_HIT"
-                        elif ltp <= init_sl:
-                            should_close = True
-                            exit_reason = "OPTION_SL_HIT"
+                            exit_reason = f"EOD_SQUARE_OFF_{proto_eod_hm}"
+                        else:
+                            init_tgt = float(p.get("initial_target") or target)
+                            init_sl = float(p.get("initial_sl") or sl)
+                            if ltp >= init_tgt:
+                                should_close = True
+                                exit_reason = "OPTION_TARGET_HIT"
+                            elif ltp <= init_sl:
+                                should_close = True
+                                exit_reason = "OPTION_SL_HIT"
                 if is_flagship_pos and spot_idx > 0:
                     spot_entry = float(p.get("spot_entry") or 0.0)
                     spot_sl = float(p.get("spot_stop_level") or 0.0)
@@ -9356,6 +9435,9 @@ class QuantTerminalBackend:
         for close_pos, close_reason, close_spot in resume:
             close_pos["status"] = "EXIT_PENDING"
             self._spawn_close(close_pos, close_reason, close_spot)
+        for partial_pos, partial_reason, partial_spot, partial_qty in resume_partial:
+            partial_pos["_close_qty"] = int(partial_qty)
+            self._spawn_close(partial_pos, partial_reason, partial_spot)
         return positions
 
     def _spawn_close(self, pos: Dict[str, Any], reason: str, spot_exit: Optional[float]) -> None:
@@ -9445,6 +9527,7 @@ class QuantTerminalBackend:
         pos: Dict[str, Any],
         reason: str,
         spot_exit: Optional[float] = None,
+        close_qty: Optional[int] = None,
     ) -> Dict[str, Any]:
         """Unified close path for ALL positions (Live & Paper).
 
@@ -9491,22 +9574,31 @@ class QuantTerminalBackend:
                     ),
                 }
 
-            # Mark EXIT_PENDING in database, with the reason, so an exit that
-            # is interrupted can be resumed for the same reason.
-            with sqlite3.connect(self.ledger_db) as conn:
-                conn.execute(
-                    "UPDATE positions SET status='EXIT_PENDING', exit_reason=? WHERE position_id=?",
-                    (reason, pos_id),
-                )
-
             row = dict(cur_row)
             is_live = self._position_live_filled(row) and self.broker.is_configured()
             sec_id = str(cur_row["security_id"] or pos.get("security_id") or "")
             symbol = str(cur_row["symbol"] or pos.get("symbol") or "")
             entry = float(cur_row["entry_price"] or pos.get("entry_price") or 0.0)
-            qty = int(cur_row["remaining_qty"] or cur_row["qty"] or pos.get("qty") or 0)
+            full_qty = int(cur_row["remaining_qty"] or cur_row["qty"] or pos.get("qty") or 0)
+            qty = full_qty
+            if close_qty is None:
+                close_qty = int(pos.get("_close_qty") or 0) or None
+            if close_qty is not None and close_qty > 0:
+                qty = min(qty, int(close_qty))
+            if qty <= 0:
+                return {"ok": False, "error": "No quantity to close"}
+
+            is_partial = qty < full_qty
+            if not is_partial:
+                with sqlite3.connect(self.ledger_db) as conn:
+                    conn.execute(
+                        "UPDATE positions SET status='EXIT_PENDING', exit_reason=? WHERE position_id=?",
+                        (reason, pos_id),
+                    )
 
             if is_live:
+                if is_partial:
+                    return await self._close_live_position(row, reason, spot_exit, ledger_qty=qty)
                 return await self._close_live_position(row, reason, spot_exit, ledger_qty=qty)
 
             else:
@@ -9544,6 +9636,16 @@ class QuantTerminalBackend:
                 if getattr(self, "exit_failure_banner", None) and self.exit_failure_banner.get("position_id") == pos_id:
                     self.exit_failure_banner = None
 
+                if is_partial:
+                    return await self._finalize_partial_exit(
+                        dict(cur_row),
+                        ltp,
+                        qty,
+                        reason,
+                        spot_exit=spot_exit,
+                        price_source=exit_price_source or "REAL_QUOTE",
+                        quote_age=exit_quote_age or 0.0,
+                    )
                 return await self._finalize_closed_position(
                     dict(cur_row), ltp, qty, reason, spot_exit=spot_exit,
                     price_source=exit_price_source or "REAL_QUOTE",
@@ -9973,6 +10075,70 @@ class QuantTerminalBackend:
                 mods += 1
             else:
                 log.warning("Modify exit order %s failed: %s", order_id, mod.get("error"))
+
+    async def _finalize_partial_exit(
+        self,
+        pos: Dict[str, Any],
+        exit_price: float,
+        qty: int,
+        exit_reason: str,
+        spot_exit: Optional[float] = None,
+        price_source: Optional[str] = None,
+        quote_age: Optional[float] = None,
+    ) -> Dict[str, Any]:
+        """Paper/live partial scale-out: records SELL leg, reduces remaining_qty, keeps OPEN."""
+        pos_id = str(pos.get("position_id") or "")
+        entry = float(pos.get("entry_price") or 0.0)
+        now_dt = datetime.now(IST)
+        exit_time = now_dt.strftime("%Y-%m-%d %H:%M:%S IST")
+        gross = round((exit_price - entry) * qty, 2)
+        charges = self.calculate_dhan_charges(entry, exit_price, qty)
+        net = round(gross - charges, 2)
+        prev_rem = int(pos.get("remaining_qty") or pos.get("qty") or 0)
+        new_rem = max(0, prev_rem - qty)
+        with sqlite3.connect(self.ledger_db) as conn:
+            cur = conn.cursor()
+            cur.execute(
+                """
+                UPDATE positions SET
+                    remaining_qty=?, status='OPEN', exit_reason='', current_ltp=?,
+                    gross_pnl=COALESCE(gross_pnl,0)+?, net_pnl=COALESCE(net_pnl,0)+?,
+                    spot_exit=COALESCE(?, spot_exit)
+                WHERE position_id=?
+                """,
+                (new_rem, exit_price, gross, net, spot_exit, pos_id),
+            )
+            req_margin = entry * qty
+            cur.execute(
+                """
+                UPDATE paper_wallet SET
+                    balance = balance + ?,
+                    margin_used = max(0.0, margin_used - ?),
+                    realized_pnl = realized_pnl + ?,
+                    updated_at = ?
+                WHERE id=1
+                """,
+                (net, req_margin, net, now_dt.isoformat()),
+            )
+            self._record_exit_order(
+                cur, pos, exit_price, qty, exit_reason, net, charges, nifty_spot_exit=spot_exit,
+                price_source=price_source or "REAL_QUOTE", quote_age=float(quote_age or 0.0),
+            )
+            conn.commit()
+        sid = str(pos.get("strategy_id") or "").upper()
+        if sid.startswith("EMA8_PROTOTYPE_1HR"):
+            from analyst.ema8_prototype_1hr_desk_8510 import log_event as log_proto1hr_event
+
+            log_proto1hr_event(
+                self,
+                event="PARTIAL EXIT",
+                direction="LONG" if "LONG" in sid else "SHORT",
+                spot=spot_exit,
+                reason=exit_reason,
+                position_id=pos_id,
+            )
+        log.info("Partial exit %s — %s qty=%s rem=%s", pos_id, exit_reason, qty, new_rem)
+        return {"ok": True, "fill_price": exit_price, "net_pnl": net, "exit_reason": exit_reason, "partial": True}
 
     async def _finalize_closed_position(
         self,
@@ -10597,7 +10763,17 @@ class QuantTerminalBackend:
                     log.debug("Option REST LTP fallback skipped (%s)", type(exc).__name__)
             if not isinstance(premium, (int, float)) or not math.isfinite(premium) or premium <= 0:
                 return {'ok':False,'status':'REJECTED','error':'Real positive Dhan option quote required'}
-            qty = lot
+            is_proto1hr_order = sid_check.startswith("EMA8_PROTOTYPE_1HR")
+            if is_proto1hr_order:
+                from analyst.ema8_prototype_1hr_exit_8510 import proto1hr_lot_multiplier
+                from analyst.lane_live_routing_8510 import order_will_be_paper
+
+                mult = proto1hr_lot_multiplier(
+                    is_paper=order_will_be_paper(self, sid_check) or mode == "PAPER_ONLY"
+                )
+                qty = int(lot) * mult
+            else:
+                qty = lot
             signal_ltp = float(premium)
             delta = float(contract.get("delta", 0.60))
 
@@ -10635,15 +10811,38 @@ class QuantTerminalBackend:
                 else:
                     strategy_setup = "Manual — No Strategy"
 
+            is_proto1hr_order = (
+                str((spot_context or {}).get("strategy_id") or strategy_id or "")
+                .upper()
+                .startswith("EMA8_PROTOTYPE_1HR")
+            )
             is_proto_order = (
-                str((spot_context or {}).get("strategy_id") or strategy_id or "").upper().startswith("EMA8_PROTOTYPE")
-                or "8 EMA PROTOTYPE" in str(strategy_name or "").upper()
+                (
+                    str((spot_context or {}).get("strategy_id") or strategy_id or "")
+                    .upper()
+                    .startswith("EMA8_PROTOTYPE")
+                    and not is_proto1hr_order
+                )
+                or (
+                    "8 EMA PROTOTYPE" in str(strategy_name or "").upper()
+                    and "1HR" not in str(strategy_name or "").upper()
+                )
             )
 
-            fixed_exit_order = is_proto_order or uses_fixed_spot_or_option_exit(
+            fixed_exit_order = is_proto_order or is_proto1hr_order or uses_fixed_spot_or_option_exit(
                 (spot_context or {}).get("strategy_id") or strategy_id
             )
-            if fixed_exit_order:
+            if is_proto1hr_order:
+                from analyst.ema8_prototype_1hr_8510 import load_ema8_prototype_1hr_cfg
+                from analyst.ema8_prototype_1hr_exit_8510 import normalize_sl_mode
+
+                p1cfg = load_ema8_prototype_1hr_cfg(self.scanner_cfg)
+                if normalize_sl_mode(p1cfg) == "NONE":
+                    opt_sl_pts = max(500.0, float(signal_ltp) * 0.5)
+                else:
+                    opt_sl_pts = 100.0
+                opt_target_pts = max(float(signal_ltp) * 2.5, float(target_pts or 40))
+            elif fixed_exit_order:
                 opt_target_pts = float(target_pts)
                 opt_sl_pts = float(sl_pts)
             else:
@@ -10880,6 +11079,7 @@ class QuantTerminalBackend:
 
                 pos_id = f"POS_{int(time.time()*1000)}"
                 ledger_position_id = pos_id
+                entry_lots = max(1, int(qty) // int(lot))
                 with sqlite3.connect(self.ledger_db) as conn:
                     cur = conn.cursor()
                     cur.execute("""
@@ -10897,7 +11097,7 @@ class QuantTerminalBackend:
                         spot_target_pts, spot_stop_pts, engine_risk_pts, sr_interaction,
                         reversal_candle_trail, reversal_trail_tf, reversal_trail_activate_pts, spot_trail_armed
                     ) VALUES (
-                        ?, ?, ?, ?, 1, ?, ?, ?,
+                        ?, ?, ?, ?, ?, ?, ?, ?,
                         ?, ?, ?, NULL, NULL, '00h 00m 00s',
                         0.0, 0.0, 'OPEN', ?,
                         ?, ?, ?, 'FIXED', ?,
@@ -10909,7 +11109,7 @@ class QuantTerminalBackend:
                         ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
                     )
                     """, (
-                        pos_id, symbol, sec_id, side, qty, base_fill,
+                        pos_id, symbol, sec_id, side, entry_lots, qty, base_fill,
                         datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S IST"),
                         base_fill, init_target, init_sl, mode,
                         base_fill, init_sl, init_sl, init_target,
@@ -10961,7 +11161,31 @@ class QuantTerminalBackend:
                     cur.execute("UPDATE paper_wallet SET margin_used = margin_used + ? WHERE id=1", (req_margin,))
                     conn.commit()
 
-                if is_proto_order:
+                if is_proto1hr_order:
+                    from analyst.ema8_prototype_1hr_desk_8510 import log_event as log_proto1hr_event
+
+                    dyn_e8 = (spot_context or {}).get("dynamic_e8_at_entry") or (spot_context or {}).get("dynamic_e8")
+                    proto_dir = (spot_context or {}).get("direction") or (
+                        "LONG" if "LONG" in str((spot_context or {}).get("strategy_id")).upper() else "SHORT"
+                    )
+                    from analyst.ema8_display_audit_8510 import format_ema_touch_audit
+
+                    audit_line = (spot_context or {}).get("ema_touch_audit")
+                    if not audit_line and dyn_e8:
+                        audit_line = format_ema_touch_audit(
+                            e8_live=float(dyn_e8),
+                            spot=float((spot_context or {}).get("spot_entry") or 0),
+                            e8_closed=float((spot_context or {}).get("dynamic_e8_closed") or 0),
+                        )
+                    log_proto1hr_event(
+                        event="ENTRY PLACED",
+                        direction=proto_dir,
+                        dynamic_8ema=dyn_e8,
+                        spot=(spot_context or {}).get("spot_entry"),
+                        position_id=pos_id,
+                        reason=audit_line or f"ENTRY @ ₹{base_fill:.2f} · qty={qty}",
+                    )
+                elif is_proto_order:
                     dyn_e8 = (spot_context or {}).get("dynamic_e8_at_entry") or (spot_context or {}).get("dynamic_e8")
                     proto_dir = (spot_context or {}).get("direction") or ("LONG" if "LONG" in str((spot_context or {}).get("strategy_id")).upper() else "SHORT")
                     from analyst.ema8_display_audit_8510 import format_ema_touch_audit

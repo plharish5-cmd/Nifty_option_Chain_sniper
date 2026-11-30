@@ -28,20 +28,18 @@ DEFAULT_CFG: Dict[str, Any] = {
     "touch_tol_slow_pts": 0.0,
     "slow_market_exact_line": False,
     "target_pts": 40.0,
-    "sl_pts": 40.0,
-    # v2.0.44 — "+40 then trail" (owner decision 20 Nov 2026, confirmed to ChatGPT): when ON,
-    # target_pts is the TRIGGER, not the exit. On reaching it the stop moves to breakeven, then
-    # trails the previous COMPLETED 1-HOUR candle's low (CE) / high (PE), ratchet-only, and the
-    # trade exits the INSTANT price TOUCHES that stop (not on a candle close). Opposite-15m-close and
-    # the square-off still override. OFF = the old fixed +40.
-    "trail_after_target_enabled": True,
+    "sl_pts": 100.0,
+    "sl_mode": "100_LESSER",
+    "gtt_target_pct": 50,
+    # Legacy 15m-style trail disabled for 1HR lane — exits use GTT / 100pt SL / C2C +4pt.
+    "trail_after_target_enabled": False,
     "trail_trigger_pts": 40.0,
     "trail_move_to_breakeven": True,
     # Owner (27 Nov 2026): after +40, trail ONLY on confirming-colour candles —
     # green-candle low for CE, red-candle high for PE (Rule D). OFF = trail every candle.
     "trail_confirming_color_only": True,
     # Owner: square the Prototype off at 15:15 (the rest of the desk may differ).
-    "square_off_time": "15:15",
+    "square_off_time": "15:20",
     "e8_refresh_seconds": 3.0,        # live: the 8 EMA and the touch are checked this often (owner, 12 Nov: "as soon as it touches")
     "backtest_tick_seconds": 30.0,    # backtest/replay grid inside a 1H bar (1-minute data cannot be read finer than this honestly)
     "min_option_premium_inr": 200.0,

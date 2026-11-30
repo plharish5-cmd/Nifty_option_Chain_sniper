@@ -411,10 +411,13 @@ def sync_desk_status(engine: Any) -> None:
         row["state"] = "SCANNING"
         row["phase"] = "WAITING FOR CLOSE"
         row["block_reason"] = ""
-    row["desc"] = (
-        f"1H close cross 8 EMA · {float(cfg.get('e8_refresh_seconds', 3.0)):g}s retouch · "
-        "dual ±40 spot+option · opposite 1H close exit"
-    )
+    try:
+        from analyst.ema8_prototype_1hr_exit_8510 import proto1hr_risk_status_line
+
+        row["desc"] = proto1hr_risk_status_line(cfg)
+        row["risk_status_line"] = row["desc"]
+    except Exception:
+        row["desc"] = "1H Prototype — GTT / 100pt SL / C2C +4pt"
     engine.strategy_status[STATUS_KEY] = row
 
 
@@ -444,12 +447,16 @@ def get_filter_config(engine: Any) -> Dict[str, Any]:
     from analyst.ema8_prototype_1hr_8510 import load_ema8_prototype_1hr_cfg, normalize_arm_mode
 
     c = load_ema8_prototype_1hr_cfg(engine.scanner_cfg)
+    from analyst.ema8_prototype_1hr_exit_8510 import normalize_gtt_pct, normalize_sl_mode, proto1hr_risk_status_line
+
     return {
         "ok": True,
         "enabled": bool(c.get("enabled", False)),
         "live_trade_enabled": bool(c.get("live_trade_enabled", False)),
         "execution_mode": c.get("execution_mode", "PAPER_ONLY"),
-        "live_trade_enabled": bool(c.get("live_trade_enabled", False)),
+        "sl_mode": normalize_sl_mode(c),
+        "gtt_target_pct": normalize_gtt_pct(c),
+        "risk_status_line": proto1hr_risk_status_line(c),
         "arm_mode": normalize_arm_mode(c),
         "oi_filters": c.get("oi_filters") or {},
         "ribbon_filter_enabled": bool(c.get("ribbon_filter_enabled", False)),
@@ -480,6 +487,8 @@ def update_filter_config(engine: Any, updates: Dict[str, Any]) -> Dict[str, Any]
         "e8_refresh_seconds",
         "touch_tol_pts",
         "touch_tol_slow_pts",
+        "sl_mode",
+        "gtt_target_pct",
     }
     block = engine.scanner_cfg.setdefault(CFG_KEY, {})
     if not isinstance(block, dict):
@@ -491,6 +500,14 @@ def update_filter_config(engine: Any, updates: Dict[str, Any]) -> Dict[str, Any]
             from analyst.ema8_prototype_1hr_8510 import normalize_arm_mode
 
             block[k] = normalize_arm_mode({**block, **{k: v}})
+        elif k == "sl_mode":
+            from analyst.ema8_prototype_1hr_exit_8510 import normalize_sl_mode
+
+            block[k] = normalize_sl_mode({"sl_mode": v})
+        elif k == "gtt_target_pct":
+            from analyst.ema8_prototype_1hr_exit_8510 import normalize_gtt_pct
+
+            block[k] = normalize_gtt_pct({**block, "gtt_target_pct": v})
         else:
             block[k] = v
     try:
