@@ -3303,7 +3303,11 @@ class QuantTerminalBackend:
         self.scanner_enabled: bool = bool(self.scanner_cfg.get("enabled", True))
         self.algo_allowlist_cfg: Dict[str, Any] = dict(self.cfg.get("algo_execution_allowlist") or {})
         self._ensure_ema8_prototype_allowlist_ids()
+        from analyst.ema8_prototype_1hr_desk_8510 import ensure_allowlist_ids as _ensure_proto1hr_allowlist
+
+        _ensure_proto1hr_allowlist(self)
         self._last_live_eval_closed_15m_ts: int = 0
+        self._last_live_eval_closed_1h_ts: int = 0
         self._last_live_eval_closed_1m_ts: int = 0
         self._ema_live_cross_cache: Dict[str, Any] = {"ok": False}
         self._ema_live_cross_worker_started: bool = False
@@ -3317,6 +3321,8 @@ class QuantTerminalBackend:
         self._ema_lane_lock: Dict[str, Any] = {}
         self._ema8_prototype_state: Dict[str, Any] = {}
         self._ema8_prototype_log: List[Dict[str, Any]] = []
+        self._ema8_prototype_1hr_state: Dict[str, Any] = {}
+        self._ema8_prototype_1hr_log: List[Dict[str, Any]] = []
         self._pa_sr_pending: List[Dict[str, Any]] = []
         self.scanner_running: bool = False
         self.active_party: str = "NEUTRAL"  # "BULLISH", "BEARISH", "NEUTRAL"
@@ -3367,6 +3373,16 @@ class QuantTerminalBackend:
                 "block_reason": "",
                 "execution_mode": "LIVE_ALLOWED",
             },
+            "ema8_prototype_1hr": {
+                "name": "1HR 8 EMA Prototype",
+                "state": "PAUSED",
+                "phase": "DISABLED",
+                "desc": "1H close cross 8 EMA · retouch · ±40 spot/option · opposite 1H close exit",
+                "armed": False,
+                "block_reason": "1HR Prototype PAUSED until enabled",
+                "execution_mode": "LIVE_ALLOWED",
+                "enabled": False,
+            },
             "pa_sr_homework": {
                 "name": "15m PA @ S/R (Homework)",
                 "state": "OFF",
@@ -3400,6 +3416,9 @@ class QuantTerminalBackend:
         self.strategy_cooldowns: Dict[str, float] = {}
         self.scanner_task: Optional[asyncio.Task] = None
         self._sync_ema8_prototype_desk_status()
+        from analyst.ema8_prototype_1hr_desk_8510 import sync_desk_status as _sync_proto1hr_desk
+
+        _sync_proto1hr_desk(self)
 
         # Priority Contracts Tracking
         self.priority_contracts: List[Dict[str, Any]] = []
@@ -3742,6 +3761,9 @@ class QuantTerminalBackend:
                 );
                 """)
                 cur.execute("CREATE INDEX IF NOT EXISTS idx_ema8_prototype_log_id ON ema8_prototype_log(id DESC);")
+                from analyst.ema8_prototype_1hr_desk_8510 import ensure_sqlite_schema as _proto1hr_schema
+
+                _proto1hr_schema(conn)
 
                 # Super Trail Column Migrations
                 pos_cols = [
@@ -3810,6 +3832,9 @@ class QuantTerminalBackend:
                     bf.get("skipped_invalid"),
                 )
             self._load_ema8_prototype_state()
+            from analyst.ema8_prototype_1hr_desk_8510 import load_state as _load_proto1hr_state
+
+            _load_proto1hr_state(self)
             self._load_mj_sir_runtime_state()
             self._load_ema_lane_lock_state()
             try:
@@ -3821,6 +3846,9 @@ class QuantTerminalBackend:
             except Exception as exc:
                 log.warning("Prior-session paper reconcile at ledger init: %s", exc)
             self._sync_open_ema8_prototype_position()
+            from analyst.ema8_prototype_1hr_desk_8510 import sync_open_position as _sync_proto1hr_open
+
+            _sync_proto1hr_open(self)
         except Exception as e:
             log.error("Error initializing SQLite ledger: %s", e)
 
@@ -3835,6 +3863,7 @@ class QuantTerminalBackend:
                     SELECT * FROM positions
                     WHERE status='OPEN'
                       AND upper(coalesce(strategy_id,'')) LIKE 'EMA8_PROTOTYPE%'
+                      AND upper(coalesce(strategy_id,'')) NOT LIKE 'EMA8_PROTOTYPE_1HR%'
                       AND coalesce(entry_time,'') LIKE ?
                     ORDER BY entry_time DESC LIMIT 1
                     """,
@@ -6522,6 +6551,7 @@ class QuantTerminalBackend:
         # Ensure all 3 desk strategies are covered so allowlist never silently excludes enabled strategies
         for sid in (
             "EMA8_PROTOTYPE_LONG", "EMA8_PROTOTYPE_SHORT",
+            "EMA8_PROTOTYPE_1HR_LONG", "EMA8_PROTOTYPE_1HR_SHORT",
             "CROSSOVER_BULLISH", "CROSSOVER_BEARISH",
             "FLAGSHIP_1H_LONG", "FLAGSHIP_1H_SHORT",
         ):
@@ -6895,6 +6925,7 @@ class QuantTerminalBackend:
                     SELECT * FROM positions
                     WHERE status IN ('OPEN', 'EXIT_FAILED')
                       AND upper(coalesce(strategy_id,'')) LIKE 'EMA8_PROTOTYPE%'
+                      AND upper(coalesce(strategy_id,'')) NOT LIKE 'EMA8_PROTOTYPE_1HR%'
                     """
                 ).fetchall()
             spot_idx = float(
@@ -7171,6 +7202,36 @@ class QuantTerminalBackend:
         self._sync_ema8_prototype_desk_status()
         return self.get_ema8_prototype_filter_config()
 
+    def log_ema8_prototype_1hr_event(self, **kw: Any) -> None:
+        from analyst.ema8_prototype_1hr_desk_8510 import log_event
+
+        log_event(self, **kw)
+
+    def get_ema8_prototype_1hr_log(self, limit: int = 50) -> List[Dict[str, Any]]:
+        from analyst.ema8_prototype_1hr_desk_8510 import get_log
+
+        return get_log(self, limit=limit)
+
+    def get_ema8_prototype_1hr_filter_config(self) -> Dict[str, Any]:
+        from analyst.ema8_prototype_1hr_desk_8510 import get_filter_config
+
+        return get_filter_config(self)
+
+    def update_ema8_prototype_1hr_filter_config(self, updates: Dict[str, Any]) -> Dict[str, Any]:
+        from analyst.ema8_prototype_1hr_desk_8510 import update_filter_config
+
+        return update_filter_config(self, updates)
+
+    def _ema8_prototype_1hr_view(self) -> Dict[str, Any]:
+        from analyst.ema8_prototype_1hr_desk_8510 import cockpit_view
+
+        return cockpit_view(self)
+
+    async def start_ema8_prototype_1hr_intrabar_worker(self) -> None:
+        from analyst.ema8_prototype_1hr_desk_8510 import start_intrabar_worker
+
+        await start_intrabar_worker(self)
+
     def evaluate_candle_dataframe(
         self,
         df: pd.DataFrame,
@@ -7388,6 +7449,24 @@ class QuantTerminalBackend:
             prev_proto["block_reason"] = "Prototype manually PAUSED in cockpit"
             prev_proto["enabled"] = False
             self.strategy_status["ema8_prototype"] = prev_proto
+
+        if len(b60) >= abs(bar_ci) + 1:
+            try:
+                closed_1h_ts = int(pd.Timestamp(b60.index[bar_ci]).timestamp())
+                if closed_1h_ts > int(getattr(self, "_last_live_eval_closed_1h_ts", 0) or 0):
+                    from analyst.ema8_prototype_1hr_desk_8510 import evaluate_on_closed_1h_bar
+
+                    evaluate_on_closed_1h_bar(
+                        self,
+                        b60,
+                        bar_ci=bar_ci,
+                        session_day=session_day,
+                        spot_price=float(spot_price or current_p or 0.0),
+                        signals=signals,
+                    )
+                    self._last_live_eval_closed_1h_ts = closed_1h_ts
+            except Exception as exc:
+                log.debug("1hr prototype bar-close eval: %s", exc)
 
         # ── 4. STRATEGY 4: 1 HR FLAGSHIP (price action: daily S/R, 1H swings, 15m confirmation) ──
         scfg = self.scanner_cfg
@@ -8142,7 +8221,13 @@ class QuantTerminalBackend:
                     mj.pop("stage3_fired_key", None)
                 elif sid.startswith("CROSSOVER"):
                     mj.pop("reversal_fired_key", None)
-            if sid.startswith("EMA8_PROTOTYPE"):
+            if sid.startswith("EMA8_PROTOTYPE_1HR"):
+                st = self.__dict__.get("_ema8_prototype_1hr_state") or {}
+                arm = st.get("arm")
+                if isinstance(arm, dict) and not st.get("open") \
+                        and str(arm.get("direction") or "").upper() == str(sig.get("direction") or "").upper():
+                    arm["away_seen"] = True
+            elif sid.startswith("EMA8_PROTOTYPE"):
                 st = self.__dict__.get("_ema8_prototype_state") or {}
                 arm = st.get("arm")
                 if isinstance(arm, dict) and not st.get("open") \
@@ -8174,7 +8259,15 @@ class QuantTerminalBackend:
         except Exception:
             pass
         sid = str(sig.get("strategy_id") or "").upper()
-        key = "ema8_prototype" if sid.startswith("EMA8_PROTOTYPE") else "crossover_reversal" if sid.startswith("CROSSOVER") else None
+        key = (
+            "ema8_prototype_1hr"
+            if sid.startswith("EMA8_PROTOTYPE_1HR")
+            else "ema8_prototype"
+            if sid.startswith("EMA8_PROTOTYPE")
+            else "crossover_reversal"
+            if sid.startswith("CROSSOVER")
+            else None
+        )
         if key:
             self.__dict__.setdefault("_ema_entry_decisions", {})[key] = {
                 "time": datetime.now(IST).isoformat(), "strategy_id": sid,
@@ -8221,6 +8314,7 @@ class QuantTerminalBackend:
                 active_for_lane = self.get_active_positions()
                 from analyst.ema_lane_lock_8510 import (
                     LANE_PROTOTYPE,
+                    LANE_PROTOTYPE_1HR,
                     LANE_REVERSAL,
                 )
 
@@ -8243,7 +8337,11 @@ class QuantTerminalBackend:
                         continue
                     self._save_ema_lane_lock_state()
                     lane_reserved = (
-                        LANE_REVERSAL if sid_u.startswith("CROSSOVER") else LANE_PROTOTYPE
+                        LANE_REVERSAL
+                        if sid_u.startswith("CROSSOVER")
+                        else LANE_PROTOTYPE_1HR
+                        if sid_u.startswith("EMA8_PROTOTYPE_1HR")
+                        else LANE_PROTOTYPE
                     )
                 if sid_u.startswith("CROSSOVER"):
                     try:
@@ -8358,12 +8456,18 @@ class QuantTerminalBackend:
                 # Resolve Contract based on direction and algo_strike_selection
                 opt_side = sig["opt_side"]
                 target_contract = None
-                is_proto_sig = str(strat_id).upper().startswith("EMA8_PROTOTYPE")
+                is_proto1hr_sig = sid_u.startswith("EMA8_PROTOTYPE_1HR")
+                is_proto_sig = sid_u.startswith("EMA8_PROTOTYPE") and not is_proto1hr_sig
                 is_crossover_sig = sid_u.startswith("CROSSOVER")
-                if is_proto_sig or is_crossover_sig:
-                    from analyst.ema8_prototype_8510 import load_ema8_prototype_cfg
+                if is_proto_sig or is_proto1hr_sig or is_crossover_sig:
+                    if is_proto1hr_sig:
+                        from analyst.ema8_prototype_1hr_8510 import load_ema8_prototype_1hr_cfg
 
-                    pcfg = load_ema8_prototype_cfg(self.scanner_cfg)
+                        pcfg = load_ema8_prototype_1hr_cfg(self.scanner_cfg)
+                    else:
+                        from analyst.ema8_prototype_8510 import load_ema8_prototype_cfg
+
+                        pcfg = load_ema8_prototype_cfg(self.scanner_cfg)
                     min_prem = float(
                         sig.get("min_option_premium_inr") or pcfg.get("min_option_premium_inr") or 200.0
                     )
@@ -8446,7 +8550,7 @@ class QuantTerminalBackend:
                         "spot_target_level": round(spot_entry + tgt_pts_sig, 2) if is_long else round(spot_entry - tgt_pts_sig, 2),
                         "spot_stop_level": round(spot_entry - sl_pts_sig, 2) if is_long else round(spot_entry + sl_pts_sig, 2),
                     }
-                elif (is_proto_sig or is_crossover_sig or uses_fixed_spot_or_option_exit(strat_id)) and spot_entry > 0:
+                elif (is_proto_sig or is_proto1hr_sig or is_crossover_sig or uses_fixed_spot_or_option_exit(strat_id)) and spot_entry > 0:
                     from analyst.reversal_revamp_8510 import load_reversal_cfg
 
                     rev_cfg = load_reversal_cfg(self.scanner_cfg)
@@ -8530,6 +8634,12 @@ class QuantTerminalBackend:
                         res.get("rejection_reason") or res.get("error") or ""
                     )[:200],
                 )
+                if is_proto1hr_sig and res.get("ok"):
+                    from analyst.ema8_prototype_1hr_desk_8510 import save_state as _save_p1hr
+                    from analyst.ema8_prototype_1hr_desk_8510 import sync_open_position as _sync_p1hr_open
+
+                    _sync_p1hr_open(self)
+                    _save_p1hr(self)
                 if is_proto_sig and res.get("ok"):
                     self._sync_open_ema8_prototype_position()
                     self._save_ema8_prototype_state()
@@ -8658,8 +8768,11 @@ class QuantTerminalBackend:
         from analyst.lane_live_routing_8510 import cockpit_route_tuple
         from analyst.ema8_prototype_8510 import load_ema8_prototype_cfg
         from analyst.reversal_revamp_8510 import load_reversal_cfg
+        from analyst.ema8_prototype_1hr_8510 import load_ema8_prototype_1hr_cfg
+
         for key, lane, cfg in (
             ("ema8_prototype", "prototype", load_ema8_prototype_cfg(self.scanner_cfg)),
+            ("ema8_prototype_1hr", "prototype_1hr", load_ema8_prototype_1hr_cfg(self.scanner_cfg)),
             ("crossover_reversal", "reversal", load_reversal_cfg(self.scanner_cfg)),
         ):
             row = strategies.setdefault(key, {})
@@ -8708,6 +8821,8 @@ class QuantTerminalBackend:
             "recent_signals": self.recent_signals[:10],
             "ema8_prototype_log": self.get_ema8_prototype_log(limit=15),
             "ema8_prototype_view": self._ema8_prototype_view(),
+            "ema8_prototype_1hr_log": self.get_ema8_prototype_1hr_log(limit=15),
+            "ema8_prototype_1hr_view": self._ema8_prototype_1hr_view(),
             "algo_strike_selection": self.algo_strike_selection,
             "tolerance_pts": float(self.scanner_cfg.get("tolerance_pts", 20.0)),
             "scanner_gates": self.get_scanner_gate_config(),
@@ -9884,7 +9999,51 @@ class QuantTerminalBackend:
             self.exit_failure_banner = None
 
         strat_id = str(pos.get("strategy_id") or "").upper()
-        if strat_id.startswith("EMA8_PROTOTYPE"):
+        if strat_id.startswith("EMA8_PROTOTYPE_1HR"):
+            from analyst.ema8_prototype_1hr_desk_8510 import (
+                log_event as log_proto1hr_event,
+                save_state as save_proto1hr_state,
+                sync_open_position as sync_proto1hr_open,
+            )
+            from analyst.ema8_prototype_1hr_8510 import load_ema8_prototype_1hr_cfg, note_prototype_exit
+
+            sync_proto1hr_open(self)
+            evt = "EXITED"
+            er_u = str(exit_reason).upper()
+            if "TARGET" in er_u:
+                evt = "TARGET HIT"
+            elif "SL_HIT" in er_u or "STOP" in er_u or "BROKER_SL" in er_u:
+                evt = "STOP HIT"
+            elif "OPPOSITE" in er_u:
+                evt = "OPPOSITE CLOSE"
+            elif "EOD" in er_u:
+                evt = "EOD SQUARE OFF"
+            direction = "LONG" if "LONG" in strat_id else "SHORT"
+            log_proto1hr_event(
+                self,
+                event=evt,
+                direction=direction,
+                spot=spot_exit,
+                reason=exit_reason,
+                position_id=pos_id,
+            )
+            self._ema8_prototype_1hr_state["last_exit_reason"] = exit_reason
+            if note_prototype_exit(
+                self._ema8_prototype_1hr_state,
+                load_ema8_prototype_1hr_cfg(self.scanner_cfg),
+                direction,
+                exit_reason,
+            ):
+                log_proto1hr_event(
+                    self,
+                    event="SIDE CANCELLED",
+                    direction=direction,
+                    spot=spot_exit,
+                    reason=f"Stop-loss on {direction}: no re-entry on this side until the opposite side is armed",
+                    position_id=pos_id,
+                )
+            save_proto1hr_state(self)
+        elif strat_id.startswith("EMA8_PROTOTYPE"):
             self._sync_open_ema8_prototype_position()
             evt = "EXITED"
             er_u = str(exit_reason).upper()

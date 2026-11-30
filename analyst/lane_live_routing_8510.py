@@ -18,6 +18,8 @@ def _lane_block(scanner_cfg: Optional[Dict[str, Any]], lane: str) -> Dict[str, A
     sc = scanner_cfg or {}
     if lane == "prototype":
         return dict(sc.get("ema8_prototype") or {})
+    if lane == "prototype_1hr":
+        return dict(sc.get("ema8_prototype_1hr") or {})
     if lane == "reversal":
         return dict(sc.get("reversal") or {})
     if lane == "flagship_pa":
@@ -52,6 +54,8 @@ def lane_label_for_cockpit(
 
 def strategy_id_to_lane(strategy_id: str) -> Optional[str]:
     sid = str(strategy_id or "").upper()
+    if sid.startswith("EMA8_PROTOTYPE_1HR"):
+        return "prototype_1hr"
     if sid.startswith("EMA8_PROTOTYPE"):
         return "prototype"
     if sid.startswith("CROSSOVER"):

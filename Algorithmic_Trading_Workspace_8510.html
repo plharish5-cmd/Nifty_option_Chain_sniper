@@ -2468,6 +2468,41 @@ input[type=checkbox],input[type=radio] { min-width:14px; min-height:14px; }
                             CE/PE ≥ ₹200 · Tgt/SL 40 · 09:30–15:20 square-off · one trade at a time · replay tag <b>EMA8_PROTOTYPE</b>.
                             </div>
                         </div>
+                        </div>
+                    <!-- 1HR 8 EMA Prototype — dedicated 1H lane (isolated from 15m Prototype) -->
+                    <div class="strat-lane-row strat-lane-proto1hr cockpit-lane-grid" style="margin-top:8px;">
+                        <div class="lane-row-head">
+                            <span class="lane-title" style="color:#fbbf24;">1HR 8 EMA Prototype</span>
+                            <div class="lane-row-meta">
+                                <span id="proto1hrViewRoute" style="font-size:10.5px; font-weight:700; padding:2px 8px; border-radius:10px; border:1px solid #475569; color:#94a3b8;">—</span>
+                                <span id="stratStatus_ema8_proto1hr" class="status-badge badge-neutral">PAUSED</span>
+                            </div>
+                        </div>
+                        <div id="proto1hrView" style="margin:0; padding:8px 10px; border-radius:8px; background:rgba(15,23,42,0.7); border:1px solid rgba(148,163,184,0.25);">
+                            <div id="proto1hrViewHeadline" style="font-size:14px; font-weight:800; color:#e2e8f0;">Waiting for status…</div>
+                            <div id="proto1hrViewSub" style="font-size:11px; color:#94a3b8; margin-top:2px;"></div>
+                            <div id="proto1hrViewSteps" style="display:flex; gap:4px; margin-top:8px;"></div>
+                            <div id="proto1hrViewNums" style="display:flex; flex-wrap:wrap; gap:4px 14px; margin-top:7px; font-family:var(--font-mono); font-size:11px; color:#cbd5e1;"></div>
+                        </div>
+                        <div id="stratBlock_ema8_proto1hr" class="lane-row-status"></div>
+                        <div class="lane-ctrl-bar">
+                            <span style="font-weight:700; color:#38bdf8;">Master</span>
+                            <label><input type="radio" name="proto1hrEnabled" id="proto1hrEnabledOn" value="on"> <span style="color:#22c55e;font-weight:600;">ACTIVE</span></label>
+                            <label><input type="radio" name="proto1hrEnabled" id="proto1hrEnabledOff" value="off" checked> <span style="color:#ef4444;font-weight:600;">PAUSED</span></label>
+                            <span style="color:#475569;">|</span>
+                            <span style="font-weight:700; color:#cbd5e1;">Route</span>
+                            <label><input type="radio" name="proto1hrExec" id="proto1hrExecLive" value="LIVE_ALLOWED" checked> LIVE_ALLOWED</label>
+                            <label><input type="radio" name="proto1hrExec" id="proto1hrExecPaper" value="PAPER_ONLY"> PAPER_ONLY</label>
+                            <span style="color:#475569;">|</span>
+                            <label style="color:#fecaca;font-weight:600;"><input type="checkbox" id="proto1hrLiveTrade"> Real money this lane</label>
+                        </div>
+                        <div class="strat-rules-section">
+                            <div class="panel-heading">1HR Prototype lane rules</div>
+                            <div class="strat-rules-body">
+                            1H <b>close cross</b> 8 EMA → <b>ARM</b> → same touch / gate / ±40 rules as 15m Prototype · isolated state · default <b>PAUSED</b> until enabled · tag <b>EMA8_PROTOTYPE_1HR</b>.
+                            </div>
+                        </div>
+                    </div>
                         <div class="proto-8600-strip lane-panel-section">
                             <div class="panel-heading" id="d86FoldSummary">8600 board — option-chain reads</div>
                             <div id="desk8600Board" style="padding:8px 10px; background:rgba(15,23,42,0.65); border:1px solid rgba(251,191,36,0.25); border-radius:6px; font-family:var(--font-mono); font-size:10.5px;">
@@ -2751,6 +2786,7 @@ input[type=checkbox],input[type=radio] { min-width:14px; min-height:14px; }
                         <button type="button" class="secondary-btn" id="btnFilterStrat_Cross" onclick="setStrategyFilter('4/8 Crossover')" style="padding:4px 10px; font-size:11.5px;">[ 8 EMA Reversal ]</button>
                         <button type="button" class="secondary-btn" id="btnFilterStrat_1H" onclick="setStrategyFilter('1H 8 EMA')" style="padding:4px 10px; font-size:11.5px;">[ 1 HR Flagship ]</button>
                         <button type="button" class="secondary-btn" id="btnFilterStrat_Proto" onclick="setStrategyFilter('8 EMA Prototype')" style="padding:4px 10px; font-size:11.5px;">[ 8 EMA Prototype ]</button>
+                        <button type="button" class="secondary-btn" id="btnFilterStrat_Proto1hr" onclick="setStrategyFilter('1HR 8 EMA Prototype')" style="padding:4px 10px; font-size:11.5px;">[ 1HR 8 EMA Prototype ]</button>
                         <button type="button" class="secondary-btn" id="btnFilterStrat_Ticket" onclick="setStrategyFilter('8600 Ticket')" style="padding:4px 10px; font-size:11.5px;">[ 8600 Ticket ]</button>
                     </div>
                 </div>
@@ -3494,6 +3530,81 @@ input[type=checkbox],input[type=radio] { min-width:14px; min-height:14px; }
                 const on = (b.apply_to || []).includes(l.prefix);
                 return d86Btn(d86Esc(l.label), on, "d86Post({lane:'" + l.prefix + "', on:" + (!on) + "})", "");
             }).join("");
+        }
+
+        function renderProto1hrView(v) {
+            const head = document.getElementById("proto1hrViewHeadline");
+            if (!head || !v) return;
+            const tone = { ce: "#34d399", pe: "#f87171", off: "#ef4444", wait: "#e2e8f0" }[v.tone] || "#e2e8f0";
+            head.textContent = v.headline || "";
+            head.style.color = tone;
+            const sub = document.getElementById("proto1hrViewSub");
+            if (sub) sub.textContent = v.sub || "";
+            const steps = v.steps || [];
+            const stepsEl = document.getElementById("proto1hrViewSteps");
+            if (stepsEl) stepsEl.innerHTML = steps.map((label, i) => {
+                const done = v.step > i, now = v.step === i;
+                const bg = now ? tone : (done ? "rgba(52,211,153,0.35)" : "rgba(148,163,184,0.18)");
+                const fg = now ? "#0f172a" : (done ? "#a7f3d0" : "#64748b");
+                return '<div style="flex:1; min-width:0; text-align:center; padding:4px 3px; border-radius:5px; font-size:9.5px; font-weight:' + (now ? 800 : 600) +
+                    '; background:' + bg + '; color:' + fg + ';">' + (i + 1) + '. ' + d86Esc(label) + '</div>';
+            }).join("");
+            const n = [];
+            if (v.spot) n.push("Spot <b>" + Number(v.spot).toFixed(1) + "</b>");
+            const liveE = (v.ema8_live != null ? v.ema8_live : v.ema8);
+            if (liveE != null) n.push('1H 8EMA (live): <b>' + Number(liveE).toFixed(1) + '</b>');
+            if (v.ema8_closed != null) n.push('1H 8EMA (close): <b>' + Number(v.ema8_closed).toFixed(1) + '</b>');
+            const nums = document.getElementById("proto1hrViewNums");
+            if (nums) nums.innerHTML = n.join("");
+            const r = document.getElementById("proto1hrViewRoute");
+            if (r) {
+                r.textContent = v.route || "—";
+                r.style.color = v.route_live ? "#fecaca" : "#94a3b8";
+            }
+        }
+
+        function applyEma8Proto1hrFilterUI(d) {
+            if (!d || typeof d !== "object") return;
+            const on = document.getElementById("proto1hrEnabledOn");
+            const off = document.getElementById("proto1hrEnabledOff");
+            if (on && off) {
+                if (d.enabled) { on.checked = true; } else { off.checked = true; }
+            }
+            const live = document.getElementById("proto1hrExecLive");
+            const paper = document.getElementById("proto1hrExecPaper");
+            if (live && paper) {
+                if (String(d.execution_mode || "").includes("LIVE")) live.checked = true;
+                else paper.checked = true;
+            }
+            const lt = document.getElementById("proto1hrLiveTrade");
+            if (lt && lt.dataset.userTouched !== "1") lt.checked = !!d.live_trade_enabled;
+        }
+
+        async function saveEma8Proto1hrFilters(payload) {
+            const res = await fetch('/api/scanner/ema8_prototype_1hr/filters', {
+                method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+            });
+            const d = await res.json().catch(() => ({}));
+            if (!res.ok || d.ok === false) throw new Error(d.error || `HTTP ${res.status}`);
+            applyEma8Proto1hrFilterUI(d);
+            return d;
+        }
+
+        function wireEma8Proto1hrFilterRadios() {
+            const post = () => {
+                saveEma8Proto1hrFilters({
+                    enabled: document.getElementById('proto1hrEnabledOn')?.checked === true,
+                    execution_mode: document.getElementById('proto1hrExecLive')?.checked ? 'LIVE_ALLOWED' : 'PAPER_ONLY',
+                    live_trade_enabled: document.getElementById('proto1hrLiveTrade')?.checked === true,
+                }).catch(() => {});
+            };
+            ['proto1hrEnabledOn', 'proto1hrEnabledOff', 'proto1hrExecLive', 'proto1hrExecPaper', 'proto1hrLiveTrade'].forEach(id => {
+                const el = document.getElementById(id);
+                if (el) el.addEventListener('change', () => {
+                    if (id === 'proto1hrLiveTrade') el.dataset.userTouched = '1';
+                    post();
+                });
+            });
         }
 
         function renderProtoView(v) {
@@ -4913,13 +5024,23 @@ input[type=checkbox],input[type=radio] { min-width:14px; min-height:14px; }
             return "Other";
         }
         /** View Every Order table only — short Prototype BUY/SELL labels (display). */
+        function isEma8Prototype1hrOrderRow(o) {
+            const sid = String(o.strategy_id || "").toUpperCase();
+            return /EMA8_PROTOTYPE_1HR/.test(sid) || /1HR 8 EMA Prototype/i.test(String(o.strategy_setup || o.strategy_name || ""));
+        }
         function isEma8PrototypeOrderRow(o) {
+            if (isEma8Prototype1hrOrderRow(o)) return false;
             const sid = String(o.strategy_id || "").toUpperCase();
             if (/EMA8_PROTOTYPE/.test(sid)) return true;
             const setup = String(o.strategy_setup || o.strategy_name || "");
             return /8 EMA Prototype/i.test(setup) || /\bPrototype\b/i.test(setup);
         }
         function ordersEveryRowStrategyLabel(o) {
+            if (isEma8Prototype1hrOrderRow(o)) {
+                const side = String(o.side || "").toUpperCase() || (String(o.direction || "").toUpperCase() === "LONG" ? "BUY" : "SELL");
+                if (side === "BUY") return "1HR Proto BUY";
+                if (side === "SELL") return "1HR Proto SELL";
+            }
             if (!isEma8PrototypeOrderRow(o)) {
                 return o.strategy_setup || o.strategy_name || "Manual — No Strategy";
             }
@@ -5267,6 +5388,20 @@ input[type=checkbox],input[type=radio] { min-width:14px; min-height:14px; }
                             renderOi3mTelemetry(ep);
                         }
                         renderProtoView(sc.ema8_prototype_view);
+                        const ep1 = sc.strategies && sc.strategies.ema8_prototype_1hr;
+                        const ep1St = document.getElementById("stratStatus_ema8_proto1hr");
+                        const ep1Bk = document.getElementById("stratBlock_ema8_proto1hr");
+                        if (ep1 && ep1St) {
+                            const isPaused = ep1.enabled === false || ep1.state === "PAUSED";
+                            ep1St.textContent = isPaused ? "PAUSED" : (ep1.state || "SCANNING");
+                            ep1St.className = `status-badge ${isPaused ? "badge-bear" : "badge-neutral"}`;
+                            if (ep1Bk) {
+                                ep1Bk.textContent = isPaused ? (ep1.block_reason || "PAUSED") : (ep1.block_reason || "");
+                                ep1Bk.style.color = isPaused ? "#ef4444" : "#64748b";
+                            }
+                            applyEma8Proto1hrFilterUI(ep1);
+                        }
+                        renderProto1hrView(sc.ema8_prototype_1hr_view);
                         const protoLog = document.getElementById("ema8PrototypeLogBody");
                         if (protoLog) {
                             const rows = (sc.ema8_prototype_log || []);
@@ -6886,6 +7021,7 @@ input[type=checkbox],input[type=radio] { min-width:14px; min-height:14px; }
         }
         loadBollingerGate();
         wireEma8PrototypeFilterRadios();
+        wireEma8Proto1hrFilterRadios();
         wireReversalOiFilters();
         wireOi3mFeatureControls();
         loadEma8PrototypeFilters();
@@ -6979,6 +7115,7 @@ input[type=checkbox],input[type=radio] { min-width:14px; min-height:14px; }
             { id: "REVERSAL", label: "8 EMA Reversal" },
             { id: "H1_FLAGSHIP", label: "1 HR Flagship" },
             { id: "EMA8_PROTOTYPE", label: "8 EMA Prototype" },
+            { id: "EMA8_PROTOTYPE_1HR", label: "1HR 8 EMA Prototype" },
             { id: "DESK8600", label: "8600 Ticket" },
         ];
         let replayStrategyPill = "ALL";
@@ -7018,7 +7155,8 @@ input[type=checkbox],input[type=radio] { min-width:14px; min-height:14px; }
             if (p === "STAGE_3") return /STAGE_3|STAGE 3/.test(blob);
             if (p === "REVERSAL") return /CROSSOVER|REVERSAL|8 EMA REVERSAL/.test(blob);
             if (p === "H1_FLAGSHIP") return /H1_8EMA|FLAGSHIP|1H FLAGSHIP|1 HR FLAGSHIP|1H 8/.test(blob);
-            if (p === "EMA8_PROTOTYPE") return /EMA8_PROTOTYPE|8 EMA PROTOTYPE/.test(blob);
+            if (p === "EMA8_PROTOTYPE_1HR") return /EMA8_PROTOTYPE_1HR|1HR 8 EMA PROTOTYPE/.test(blob);
+            if (p === "EMA8_PROTOTYPE") return /EMA8_PROTOTYPE|8 EMA PROTOTYPE/.test(blob) && !/EMA8_PROTOTYPE_1HR|1HR 8 EMA PROTOTYPE/.test(blob);
             if (p === "DESK8600") return /DESK8600|8600 TICKET|8600_|TICKET|RIBBON_SCALP|MATRIX_SCALP|RIBBON SCALP|MATRIX SCALP/.test(blob);
             return true;
         }
@@ -7057,6 +7195,19 @@ input[type=checkbox],input[type=radio] { min-width:14px; min-height:14px; }
         }
 
         /** 15m candle open bucket from trade entry time (display only — not copied). */
+        function replay1hCandleOpenFromEntry(ts) {
+            const m = String(ts || "").match(/(\d{1,2}):(\d{2})/);
+            if (!m) return "—";
+            const mins = parseInt(m[1], 10) * 60 + parseInt(m[2], 10);
+            const anchor = 9 * 60 + 15;
+            if (mins < anchor) return "9:15";
+            const rel = mins - anchor;
+            const openMin = anchor + Math.floor(rel / 60) * 60;
+            const h = Math.floor(openMin / 60);
+            const mm = openMin % 60;
+            return `${h}:${String(mm).padStart(2, "0")}`;
+        }
+
         function replay15mCandleOpenFromEntry(ts) {
             const m = String(ts || "").match(/(\d{1,2}):(\d{2})/);
             if (!m) return "—";
@@ -7077,6 +7228,7 @@ input[type=checkbox],input[type=radio] { min-width:14px; min-height:14px; }
         function replayStrategyHomeworkLabel(t) {
             const sid = String(t.strategy_id || "").toUpperCase();
             const setup = String(t.setup_name || t.setup || "");
+            if (/EMA8_PROTOTYPE_1HR|1HR 8 EMA PROTOTYPE/i.test(sid + " " + setup)) return "1HR 8 EMA Prototype";
             if (/EMA8_PROTOTYPE|8 EMA PROTOTYPE/i.test(sid + " " + setup)) return "8 EMA Prototype";
             if (/STAGE_2|STAGE 2/i.test(sid + " " + setup)) return "Stage 2";
             if (/STAGE_3|STAGE 3/i.test(sid + " " + setup)) return "Stage 3";
@@ -7100,6 +7252,7 @@ input[type=checkbox],input[type=radio] { min-width:14px; min-height:14px; }
 
         function replayAuditLane(t) {
             const blob = (String(t.strategy_id || "") + " " + String(t.setup_name || t.setup || "")).toUpperCase();
+            if (/EMA8_PROTOTYPE_1HR|1HR 8 EMA PROTOTYPE/.test(blob)) return "prototype_1hr";
             if (/EMA8_PROTOTYPE|8 EMA PROTOTYPE/.test(blob)) return "prototype";
             if (/CROSSOVER|REVERSAL|STAGE_2|STAGE_3/.test(blob)) return "reversal";
             if (/FLAGSHIP|H1_8EMA|1H 8/.test(blob)) return "flagship";
@@ -7152,8 +7305,18 @@ input[type=checkbox],input[type=radio] { min-width:14px; min-height:14px; }
 
         function replayIsEma8HomeworkStrategy(strategyLabel) {
             return strategyLabel === "8 EMA Prototype"
+                || strategyLabel === "1HR 8 EMA Prototype"
                 || strategyLabel === "8 EMA Reversal"
                 || strategyLabel === "1 HR Flagship";
+        }
+
+        function replayInferEntryReason1hr(trade, prevLaneTrade, strategyLabel) {
+            const side = replayTradeSide(trade);
+            const base = replayInferEntryReason(trade, prevLaneTrade, strategyLabel);
+            if (strategyLabel !== "1HR 8 EMA Prototype") return base;
+            return base
+                .replace(/PREVIOUS CANDLE/g, "PREVIOUS 1H CANDLE")
+                .replace(/OPP 8 EMA CLOSE/g, "OPP 1H 8 EMA CLOSE");
         }
 
         function replayNonEmaEntryNarrative(strategyLabel, side) {
@@ -7232,7 +7395,7 @@ input[type=checkbox],input[type=radio] { min-width:14px; min-height:14px; }
         function buildReplayTradeCallout(t, idx, prevInLane, nextInLane, audit) {
             const side = replayTradeSide(t);
             const stratLabel = replayStrategyHomeworkLabel(t);
-            const entryReason = replayInferEntryReason(t, prevInLane, stratLabel);
+            const entryReason = replayInferEntryReason1hr(t, prevInLane, stratLabel);
             const se = Number(t.index_entry);
             const sx = Number(t.index_exit);
             const oe = Number(t.option_entry);
@@ -7322,13 +7485,16 @@ input[type=checkbox],input[type=radio] { min-width:14px; min-height:14px; }
                 cards.innerHTML = '<div style="color:var(--text-muted); font-size:12px; padding:8px;">No trades for this filter — homework empty.</div>';
                 return;
             }
+            const candleHdr = replayStrategyPill === "EMA8_PROTOTYPE_1HR" ? "1H Candle" : "15m Candle";
             const gridHead = `<div style="display:grid; grid-template-columns:76px 1fr; background:rgba(30,41,59,0.9); border-bottom:1px solid rgba(148,163,184,0.24);">
-                <div style="padding:6px 4px; text-align:center; font-size:10px; font-weight:800; text-transform:uppercase; letter-spacing:0.04em; color:#94a3b8; border-right:1px solid rgba(148,163,184,0.24);">15m Candle</div>
+                <div style="padding:6px 4px; text-align:center; font-size:10px; font-weight:800; text-transform:uppercase; letter-spacing:0.04em; color:#94a3b8; border-right:1px solid rgba(148,163,184,0.24);">${candleHdr}</div>
                 <div style="padding:6px 10px;"></div>
             </div>`;
             cards.innerHTML = gridHead + sorted.map((t, i) => {
                 const n = i + 1;
-                const candle = replay15mCandleOpenFromEntry(t.entry_ist || t.entry_time);
+                const candle = replayStrategyPill === "EMA8_PROTOTYPE_1HR"
+                    ? replay1hCandleOpenFromEntry(t.entry_ist || t.entry_time)
+                    : replay15mCandleOpenFromEntry(t.entry_ist || t.entry_time);
                 const callout = _replayTradeCallouts[n] || buildReplayTradeCallout(
                     t, n,
                     prevTradeInLane(sorted, i),

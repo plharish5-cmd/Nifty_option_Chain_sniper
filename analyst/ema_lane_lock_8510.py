@@ -5,6 +5,7 @@ import time
 from typing import Any, Dict, Optional, Tuple
 
 LANE_PROTOTYPE = "PROTOTYPE"
+LANE_PROTOTYPE_1HR = "PROTOTYPE_1HR"
 LANE_REVERSAL = "REVERSAL"
 
 

@@ -126,7 +126,11 @@ def record(backend, sig, stage, reason, *, lane=None, state=None):
         # (cooldown/retry) and generic per-tick BLOCKED fire every tick and would bury the
         # ARM / ENTRY / TARGET lines the owner reads; they stay in the audit DB only.
         legacy = getattr(backend, 'log_ema8_prototype_event', None)
-        if lane == 'prototype' and stage in ('TOUCH_BLOCKED', 'ORDER_REJECTED', 'ORDER_ACCEPTED') and callable(legacy):
+        legacy1 = getattr(backend, 'log_ema8_prototype_1hr_event', None)
+        if lane == 'prototype_1hr' and stage in ('TOUCH_BLOCKED', 'ORDER_REJECTED', 'ORDER_ACCEPTED') and callable(legacy1):
+            legacy1(event=stage, direction=sig.get('direction') or row.get('direction'),
+                   reason=at.date().isoformat() + ' | ' + text)
+        elif lane == 'prototype' and stage in ('TOUCH_BLOCKED', 'ORDER_REJECTED', 'ORDER_ACCEPTED') and callable(legacy):
             legacy(event=stage, direction=sig.get('direction') or row.get('direction'),
                    reason=at.date().isoformat() + ' | ' + text)
         return True
@@ -138,7 +142,12 @@ def record(backend, sig, stage, reason, *, lane=None, state=None):
 def record_evaluation(backend, lane, row, signals=()):
     row = row or {}
     side = row.get('direction') or row.get('reversal_side') or row.get('pre_arm_side')
-    sid = {'prototype': 'EMA8_PROTOTYPE', 'reversal': 'CROSSOVER', 'flagship': 'FLAGSHIP_1H'}.get(lane, 'EMA8_PROTOTYPE')
+    sid = {
+        'prototype': 'EMA8_PROTOTYPE',
+        'prototype_1hr': 'EMA8_PROTOTYPE_1HR',
+        'reversal': 'CROSSOVER',
+        'flagship': 'FLAGSHIP_1H',
+    }.get(lane, 'EMA8_PROTOTYPE')
     sig = {'strategy_id': sid, 'direction': side}
     touch = any(x.get('type') == 'RETOUCH_SEEN' for x in row.get('actions', []) if isinstance(x, dict))
     stage = 'CANDIDATE' if signals else 'TOUCH_BLOCKED' if touch else 'WAITING' if (row.get('state') == 'WAITING' or row.get('stage') == 'WAITING') else 'STATE'

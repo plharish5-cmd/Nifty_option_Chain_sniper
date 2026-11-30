@@ -173,6 +173,7 @@ async def startup_event():
     app.state.ema_live_cross_task = asyncio.create_task(backend.start_ema_live_cross_worker())
     app.state.spot_keepalive_task = asyncio.create_task(backend.start_spot_keepalive_worker())
     app.state.ema8_proto_task = asyncio.create_task(backend.start_ema8_prototype_intrabar_worker())
+    app.state.ema8_proto1hr_task = asyncio.create_task(backend.start_ema8_prototype_1hr_intrabar_worker())
     app.state.mj_dynamic_task = asyncio.create_task(backend.start_mj_dynamic_intrabar_worker())
     backend.scanner_task = asyncio.create_task(backend.start_strategy_scanner_loop())
     log.info("✔ 4-Strategy Live Scanner daemon launched.")
@@ -1068,6 +1069,29 @@ async def api_reversal_cfg_post(req: Request):
         return JSONResponse(content=backend.update_reversal_revamp_config(data))
     except Exception as exc:
         log.exception("[REVERSAL] config update failed: %s", exc)
+        return JSONResponse(status_code=500, content={"ok": False, "error": str(exc)})
+
+
+@app.get("/api/scanner/ema8_prototype_1hr/filters")
+async def api_ema8_proto1hr_filters_get():
+    return JSONResponse(content=backend.get_ema8_prototype_1hr_filter_config())
+
+
+@app.get("/api/scanner/ema8_prototype_1hr/log")
+async def api_ema8_proto1hr_log_get(limit: int = 50):
+    return JSONResponse(content={"ok": True, "log": backend.get_ema8_prototype_1hr_log(limit=limit)})
+
+
+@app.post("/api/scanner/ema8_prototype_1hr/filters")
+async def api_ema8_proto1hr_filters_post(req: Request):
+    try:
+        data = await req.json()
+    except Exception:
+        data = {}
+    try:
+        return JSONResponse(content=backend.update_ema8_prototype_1hr_filter_config(data))
+    except Exception as exc:
+        log.exception("[EMA8_PROTOTYPE_1HR] filter update failed: %s", exc)
         return JSONResponse(status_code=500, content={"ok": False, "error": str(exc)})
 
 
