@@ -412,8 +412,14 @@ def sync_desk_status(engine: Any) -> None:
         row["phase"] = "WAITING FOR CLOSE"
         row["block_reason"] = ""
     try:
-        from analyst.ema8_prototype_1hr_exit_8510 import proto1hr_risk_status_line
+        from analyst.ema8_prototype_1hr_exit_8510 import (
+            normalize_gtt_pct,
+            normalize_sl_mode,
+            proto1hr_risk_status_line,
+        )
 
+        row["sl_mode"] = normalize_sl_mode(cfg)
+        row["gtt_target_pct"] = normalize_gtt_pct(cfg)
         row["desc"] = proto1hr_risk_status_line(cfg)
         row["risk_status_line"] = row["desc"]
     except Exception:

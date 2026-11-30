@@ -2498,14 +2498,15 @@ input[type=checkbox],input[type=radio] { min-width:14px; min-height:14px; }
                         </div>
                         <div class="lane-ctrl-bar" style="flex-wrap:wrap; gap:6px 12px; margin-top:4px;">
                             <span style="font-weight:700; color:#a78bfa;">SL</span>
-                            <label><input type="radio" name="proto1hrSl" id="proto1hrSl100" value="100_LESSER" checked> 100 Pts (Option/Spot Lesser)</label>
-                            <label><input type="radio" name="proto1hrSl" id="proto1hrSlNone" value="NONE"> No SL</label>
+                            <label style="cursor:pointer;"><input type="radio" name="proto1hr_sl_mode" id="proto1hrSl100" value="100_LESSER" checked> 100 Pts (Option/Spot Lesser)</label>
+                            <label style="cursor:pointer;"><input type="radio" name="proto1hr_sl_mode" id="proto1hrSlNone" value="NONE"> No SL</label>
                             <span style="color:#475569;">|</span>
                             <span style="font-weight:700; color:#a78bfa;">Real GTT</span>
-                            <label><input type="radio" name="proto1hrGtt" id="proto1hrGtt50" value="50" checked> 50%</label>
-                            <label><input type="radio" name="proto1hrGtt" id="proto1hrGtt60" value="60"> 60%</label>
-                            <label><input type="radio" name="proto1hrGtt" id="proto1hrGtt70" value="70"> 70%</label>
+                            <label style="cursor:pointer;"><input type="radio" name="proto1hr_gtt_target_pct" id="proto1hrGtt50" value="50" checked> 50%</label>
+                            <label style="cursor:pointer;"><input type="radio" name="proto1hr_gtt_target_pct" id="proto1hrGtt60" value="60"> 60%</label>
+                            <label style="cursor:pointer;"><input type="radio" name="proto1hr_gtt_target_pct" id="proto1hrGtt70" value="70"> 70%</label>
                         </div>
+                        <div id="proto1hrFilterStatus" style="display:none; font-size:10.5px; font-weight:700; margin-top:2px;"></div>
                         <div id="proto1hrRiskLine" style="font-size:10.5px; color:#94a3b8; margin-top:4px; line-height:1.35;">
                             Paper: 3 Lots (50%/60%/70% split) · Real: 1 Lot · +50pt → +4pt C2C
                         </div>
@@ -3577,64 +3578,87 @@ input[type=checkbox],input[type=radio] { min-width:14px; min-height:14px; }
             }
         }
 
+        function proto1hrFilterUiLocked() {
+            return (window._proto1hrFilterLockUntil || 0) > Date.now();
+        }
+        function armProto1hrFilterLock(ms) {
+            window._proto1hrFilterLockUntil = Date.now() + (ms == null ? 2500 : ms);
+        }
+        function showProto1hrFilterStatus(msg, isErr) {
+            const el = document.getElementById("proto1hrFilterStatus");
+            if (!el) return;
+            if (!msg) { el.style.display = "none"; el.textContent = ""; return; }
+            el.style.display = "block";
+            el.style.color = isErr ? "#f87171" : "#34d399";
+            el.textContent = msg;
+            if (!isErr) setTimeout(() => showProto1hrFilterStatus("", false), 2200);
+        }
+
         function applyEma8Proto1hrFilterUI(d) {
             if (!d || typeof d !== "object") return;
+            const uiLock = proto1hrFilterUiLocked();
             const on = document.getElementById("proto1hrEnabledOn");
             const off = document.getElementById("proto1hrEnabledOff");
-            if (on && off) {
+            if (on && off && "enabled" in d) {
                 if (d.enabled) { on.checked = true; } else { off.checked = true; }
             }
             const live = document.getElementById("proto1hrExecLive");
             const paper = document.getElementById("proto1hrExecPaper");
-            if (live && paper) {
+            if (live && paper && "execution_mode" in d) {
                 if (String(d.execution_mode || "").includes("LIVE")) live.checked = true;
                 else paper.checked = true;
             }
             const lt = document.getElementById("proto1hrLiveTrade");
-            if (lt && lt.dataset.userTouched !== "1") lt.checked = !!d.live_trade_enabled;
-            if (d.sl_mode === "NONE") {
-                const el = document.getElementById("proto1hrSlNone");
-                if (el) el.checked = true;
-            } else {
-                const el = document.getElementById("proto1hrSl100");
+            if (lt && lt.dataset.userTouched !== "1" && "live_trade_enabled" in d) lt.checked = !!d.live_trade_enabled;
+            if (!uiLock && "sl_mode" in d) {
+                const sm = String(d.sl_mode || "100_LESSER").toUpperCase();
+                const el = document.getElementById(sm === "NONE" ? "proto1hrSlNone" : "proto1hrSl100");
                 if (el) el.checked = true;
             }
-            const pct = Number(d.gtt_target_pct || 50);
-            const g = document.getElementById("proto1hrGtt" + pct);
-            if (g) g.checked = true;
+            if (!uiLock && "gtt_target_pct" in d) {
+                const pct = Number(d.gtt_target_pct);
+                const g = document.getElementById("proto1hrGtt" + pct);
+                if (g) g.checked = true;
+            }
             const rl = document.getElementById("proto1hrRiskLine");
             if (rl && d.risk_status_line) rl.textContent = d.risk_status_line;
         }
 
         async function saveEma8Proto1hrFilters(payload) {
+            armProto1hrFilterLock(2500);
             const res = await fetch('/api/scanner/ema8_prototype_1hr/filters', {
                 method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
             });
             const d = await res.json().catch(() => ({}));
             if (!res.ok || d.ok === false) throw new Error(d.error || `HTTP ${res.status}`);
             applyEma8Proto1hrFilterUI(d);
+            showProto1hrFilterStatus("1HR filters saved", false);
             return d;
         }
 
         function wireEma8Proto1hrFilterRadios() {
+            const collectPayload = () => ({
+                enabled: document.getElementById('proto1hrEnabledOn')?.checked === true,
+                execution_mode: document.getElementById('proto1hrExecLive')?.checked ? 'LIVE_ALLOWED' : 'PAPER_ONLY',
+                live_trade_enabled: document.getElementById('proto1hrLiveTrade')?.checked === true,
+                sl_mode: document.querySelector('input[name="proto1hr_sl_mode"]:checked')?.value || '100_LESSER',
+                gtt_target_pct: Number(document.querySelector('input[name="proto1hr_gtt_target_pct"]:checked')?.value || 50),
+            });
             const post = () => {
-                saveEma8Proto1hrFilters({
-                    enabled: document.getElementById('proto1hrEnabledOn')?.checked === true,
-                    execution_mode: document.getElementById('proto1hrExecLive')?.checked ? 'LIVE_ALLOWED' : 'PAPER_ONLY',
-                    live_trade_enabled: document.getElementById('proto1hrLiveTrade')?.checked === true,
-                    sl_mode: document.getElementById('proto1hrSlNone')?.checked ? 'NONE' : '100_LESSER',
-                    gtt_target_pct: Number(document.querySelector('input[name="proto1hrGtt"]:checked')?.value || 50),
-                }).catch(() => {});
+                saveEma8Proto1hrFilters(collectPayload()).catch(err => {
+                    showProto1hrFilterStatus("1HR filter save failed: " + (err && err.message ? err.message : "network"), true);
+                });
             };
-            ['proto1hrEnabledOn', 'proto1hrEnabledOff', 'proto1hrExecLive', 'proto1hrExecPaper', 'proto1hrLiveTrade', 'proto1hrSl100', 'proto1hrSlNone', 'proto1hrGtt50', 'proto1hrGtt60', 'proto1hrGtt70'].forEach(id => {
+            ['proto1hrEnabledOn', 'proto1hrEnabledOff', 'proto1hrExecLive', 'proto1hrExecPaper', 'proto1hrLiveTrade',
+                'proto1hrSl100', 'proto1hrSlNone', 'proto1hrGtt50', 'proto1hrGtt60', 'proto1hrGtt70'].forEach(id => {
                 const el = document.getElementById(id);
-                if (el) el.addEventListener('change', () => {
+                if (!el || el.dataset.proto1hrWired === "1") return;
+                el.dataset.proto1hrWired = "1";
+                el.addEventListener('change', () => {
                     if (id === 'proto1hrLiveTrade') el.dataset.userTouched = '1';
                     post();
                 });
             });
-            document.querySelectorAll('input[name="proto1hrGtt"]').forEach(el => el.addEventListener('change', post));
-            document.querySelectorAll('input[name="proto1hrSl"]').forEach(el => el.addEventListener('change', post));
         }
 
         function renderProtoView(v) {
@@ -5429,7 +5453,7 @@ input[type=checkbox],input[type=radio] { min-width:14px; min-height:14px; }
                                 ep1Bk.textContent = isPaused ? (ep1.block_reason || "PAUSED") : (ep1.block_reason || "");
                                 ep1Bk.style.color = isPaused ? "#ef4444" : "#64748b";
                             }
-                            applyEma8Proto1hrFilterUI(ep1);
+                            if (!proto1hrFilterUiLocked()) applyEma8Proto1hrFilterUI(ep1);
                             const c2c = document.getElementById("proto1hrC2cBanner");
                             const rl = document.getElementById("proto1hrRiskLine");
                             if (rl && ep1.risk_status_line) rl.textContent = ep1.risk_status_line;

@@ -8771,6 +8771,11 @@ class QuantTerminalBackend:
         from analyst.ema8_prototype_8510 import load_ema8_prototype_cfg
         from analyst.reversal_revamp_8510 import load_reversal_cfg
         from analyst.ema8_prototype_1hr_8510 import load_ema8_prototype_1hr_cfg
+        from analyst.ema8_prototype_1hr_exit_8510 import (
+            normalize_gtt_pct,
+            normalize_sl_mode,
+            proto1hr_risk_status_line,
+        )
 
         for key, lane, cfg in (
             ("ema8_prototype", "prototype", load_ema8_prototype_cfg(self.scanner_cfg)),
@@ -8782,6 +8787,12 @@ class QuantTerminalBackend:
             row.update(paper_only_lane=paper, live_trade_capable=capable, route_hint=hint,
                        execution_mode=cfg.get("execution_mode"), enabled=bool(cfg.get("enabled", True)),
                        live_trade_enabled=bool(cfg.get("live_trade_enabled", False)))
+            if key == "ema8_prototype_1hr":
+                row.update(
+                    sl_mode=normalize_sl_mode(cfg),
+                    gtt_target_pct=normalize_gtt_pct(cfg),
+                    risk_status_line=proto1hr_risk_status_line(cfg),
+                )
         try:
             from analyst.mj_sir_stage_reversal_8510 import load_mj_cfg
 
