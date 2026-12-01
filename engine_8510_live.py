@@ -177,6 +177,10 @@ async def startup_event():
     app.state.mj_dynamic_task = asyncio.create_task(backend.start_mj_dynamic_intrabar_worker())
     backend.scanner_task = asyncio.create_task(backend.start_strategy_scanner_loop())
     log.info("✔ 4-Strategy Live Scanner daemon launched.")
+    log.info(
+        "✔ Server-side continuity: telemetry, spot keepalive, EMA workers, 8600 bridge poll, "
+        "Dhan OI, and strategy scanner run without any browser tab."
+    )
 
     async def oi_poller():
         while True:

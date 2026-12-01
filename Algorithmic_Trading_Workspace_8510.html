@@ -5007,14 +5007,25 @@ input[type=checkbox],input[type=radio] { min-width:14px; min-height:14px; }
             }
         }
 
+        async function refreshDeskOnVisibility() {
+            lastCandleSuccessTs = Date.now();
+            hideStaleDeskBanner();
+            checkCandlesHeartbeat();
+            const pulls = [
+                pollLiveEngine(),
+                pollDhanEmaCrossPanel(),
+                fetchDhanOISnapshot(),
+            ];
+            if (typeof pollDesk8600Direct === "function") pulls.push(pollDesk8600Direct());
+            await Promise.allSettled(pulls);
+        }
+
         document.addEventListener("visibilitychange", () => {
             if (document.hidden) {
                 hideStaleDeskBanner();
                 return;
             }
-            lastCandleSuccessTs = Date.now();
-            hideStaleDeskBanner();
-            checkCandlesHeartbeat();
+            refreshDeskOnVisibility();
         });
 
         function showStaleDeskBanner(sec, reason) {
@@ -5189,6 +5200,8 @@ input[type=checkbox],input[type=radio] { min-width:14px; min-height:14px; }
         }
 
         // ── 3. LIVE 1-SECOND POLLING & TELEMETRY STREAM ────────────────────────
+        // Display-only: Dhan quotes, 8 EMA, 8600 board ingest, and scanner execution run in
+        // engine_8510_live.py asyncio workers (no browser tab required).
         let pollLiveEngineInFlight = false;
         async function pollLiveEngine() {
             if (pollLiveEngineInFlight) return;
