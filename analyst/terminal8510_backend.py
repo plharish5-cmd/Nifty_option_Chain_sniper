@@ -8391,8 +8391,9 @@ class QuantTerminalBackend:
                 )
 
                 last_ts = self.strategy_cooldowns.get(strat_id, 0.0)
-                cool_min = float(self.scanner_cfg.get("signal_cooldown_5m_min", 5.0))
-                cool_sec = max(0.0, cool_min) * 60.0  # 5m wait between signals — NOT an entry timeframe
+                from analyst.ema_lane_entry_gate_8510 import signal_cooldown_seconds
+
+                cool_sec = signal_cooldown_seconds(self.scanner_cfg, strat_id)
                 if cool_sec and (now_ts - last_ts) < cool_sec:
                     self._record_ema_entry_decision(sig, "WAITING", f"Order cooldown: {max(0.0, cool_sec - (now_ts - last_ts)):.1f}s remaining")
                     continue
@@ -8510,22 +8511,26 @@ class QuantTerminalBackend:
                                              skip_reason=("NO_ENABLED_CONTRACT: " + contract_why)[:200] if contract_why else "NO_ENABLED_CONTRACT")
                     continue
 
-                # Check if an identical position is already OPEN in ledger
                 try:
-                    with sqlite3.connect(self.ledger_db) as conn:
-                        cur = conn.cursor()
-                        r = cur.execute(
-                            "SELECT count(*) FROM positions WHERE status='OPEN' AND symbol=?",
-                            (target_contract["symbol"],)
-                        ).fetchone()
-                        if r and r[0] > 0:
-                            self._record_ema_entry_decision(sig, "BLOCKED", "Identical contract position already open")
-                            log.info("Position already OPEN for %s — skipping duplicate execution", target_contract["symbol"])
-                            self.mark_signal_outcome(signal_uid, False,
-                                                     skip_reason="DUPLICATE_POSITION_OPEN")
-                            continue
+                    from analyst.ema_lane_entry_gate_8510 import identical_contract_open_blocks
+
+                    dup, dup_why = identical_contract_open_blocks(
+                        self,
+                        target_contract["symbol"],
+                        strat_id,
+                        active_for_lane,
+                    )
+                    if dup:
+                        self._record_ema_entry_decision(sig, "BLOCKED", dup_why)
+                        log.info(
+                            "Scoped duplicate OPEN for %s (%s) — skipping",
+                            target_contract["symbol"],
+                            strat_id,
+                        )
+                        self.mark_signal_outcome(signal_uid, False, skip_reason="DUPLICATE_POSITION_OPEN")
+                        continue
                 except Exception as e:
-                    log.error("Ledger check error in signal execution: %s", e)
+                    log.error("Ledger duplicate-scope check error: %s", e)
 
                 spot_entry = float(sig.get("index_price") or self.cached_telemetry.get("spot", {}).get("price") or 0.0)
                 is_long = str(sig.get("direction", "LONG")).upper() == "LONG"
@@ -10211,18 +10216,23 @@ class QuantTerminalBackend:
         )
         append_algo_execution_master(self.ledger_db, master_row_from_position(closed))
 
+        strat_id = str(pos.get("strategy_id") or "").upper()
         try:
-            from analyst.ema_lane_lock_8510 import release_lane_lock
+            from analyst.ema_lane_entry_gate_8510 import (
+                ema_lane_for_strategy,
+                release_lane_reservation,
+                stamp_signal_cooldown_on_exit,
+            )
 
-            release_lane_lock(getattr(self, "_ema_lane_lock", {}))
+            if ema_lane_for_strategy(strat_id):
+                release_lane_reservation(getattr(self, "_ema_lane_lock", {}), strat_id)
+            stamp_signal_cooldown_on_exit(self, strat_id)
             self._save_ema_lane_lock_state()
         except Exception:
             pass
 
         if getattr(self, "exit_failure_banner", None) and self.exit_failure_banner.get("position_id") == pos_id:
             self.exit_failure_banner = None
-
-        strat_id = str(pos.get("strategy_id") or "").upper()
         if strat_id.startswith("EMA8_PROTOTYPE_1HR"):
             from analyst.ema8_prototype_1hr_desk_8510 import (
                 log_event as log_proto1hr_event,
@@ -11189,6 +11199,7 @@ class QuantTerminalBackend:
                             e8_closed=float((spot_context or {}).get("dynamic_e8_closed") or 0),
                         )
                     log_proto1hr_event(
+                        self,
                         event="ENTRY PLACED",
                         direction=proto_dir,
                         dynamic_8ema=dyn_e8,
