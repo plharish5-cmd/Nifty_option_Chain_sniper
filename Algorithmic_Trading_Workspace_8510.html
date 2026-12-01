@@ -2465,7 +2465,7 @@ input[type=checkbox],input[type=radio] { min-width:14px; min-height:14px; }
                             <div class="panel-heading">Prototype lane rules</div>
                             <div class="strat-rules-body">
                             15m <b>close cross</b> 8 EMA → <b>ARM</b> → price <b>2 pts away</b> → entry on <b>touch</b> (±3) every <b>3s</b>.<br>
-                            CE/PE ≥ ₹200 · Tgt/SL 40 · 09:30–15:20 square-off · one trade at a time · replay tag <b>EMA8_PROTOTYPE</b>.
+                            CE/PE ≥ ₹200 · 40pt SL (spot or option) → +40 lock · 15m Green-low / Red-high spot TSL · 09:30–15:20 · tag <b>EMA8_PROTOTYPE</b>.
                             </div>
                         </div>
                         </div>
@@ -5991,6 +5991,10 @@ input[type=checkbox],input[type=radio] { min-width:14px; min-height:14px; }
                 const sp = sn > 0 ? (isPe ? se - sn : sn - se) : null;
                 spotLine = '<div style="color:var(--text-muted); font-size:10px; font-family:var(--font-mono);">spot ' + se.toFixed(1) +
                     (sp === null ? "" : ' <span style="color:' + deskCol(sp) + ';">' + (sp >= 0 ? "+" : "") + sp.toFixed(1) + '</span>') + '</div>';
+            }
+            const tslNote = p.proto_tsl_text || p.proto_exit_status;
+            if (tslNote) {
+                spotLine += '<div style="color:#a78bfa; font-size:10px; font-weight:700; font-family:var(--font-mono);">' + String(tslNote).replace(/</g, "&lt;") + '</div>';
             }
             let held = "";
             const m = String(p.entry_time || "").match(/(\d{1,2}):(\d{2})(?::(\d{2}))?/);

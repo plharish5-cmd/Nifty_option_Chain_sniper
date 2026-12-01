@@ -3788,6 +3788,13 @@ class QuantTerminalBackend:
                     ("remaining_qty", "INTEGER DEFAULT 0"),
                     ("c2c_armed", "INTEGER DEFAULT 0"),
                     ("spot_mfe_pts", "REAL DEFAULT 0.0"),
+                    ("profit_40_locked", "INTEGER DEFAULT 0"),
+                    ("spot_40_reached", "INTEGER DEFAULT 0"),
+                    ("option_40_reached", "INTEGER DEFAULT 0"),
+                    ("option_mfe_pts", "REAL DEFAULT 0.0"),
+                    ("tsl_spot", "REAL"),
+                    ("tsl_source", "TEXT DEFAULT ''"),
+                    ("tsl_bar_ts", "INTEGER DEFAULT 0"),
                     ("placed_by", "TEXT DEFAULT 'AUTO ALGO 🤖'"),
                     ("source", "TEXT DEFAULT 'AUTO ALGO 🤖'"),
                     ("strategy_setup", "TEXT DEFAULT 'Manual — No Strategy'"),
@@ -9122,6 +9129,96 @@ class QuantTerminalBackend:
                         elif tick.should_close:
                             should_close = True
                             exit_reason = tick.exit_reason or "PROTO1HR_EXIT"
+                    elif (
+                        sid_pos.startswith("EMA8_PROTOTYPE")
+                        and not sid_pos.startswith("EMA8_PROTOTYPE_1HR")
+                        and spot_ent > 0
+                    ):
+                        from analyst.ema8_prototype_15m_exit_8510 import (
+                            proto15m_exit_tick,
+                            proto15m_status_line,
+                        )
+
+                        pid = str(p.get("position_id") or "")
+                        if not hasattr(self, "_proto15m_tsl_bar_ts"):
+                            self._proto15m_tsl_bar_ts = {}
+                        bar15 = self._latest_closed_15m_bar()
+                        apply_bar = False
+                        use_bar = None
+                        if bar15 and pid:
+                            bts = int(bar15.get("ts") or 0)
+                            prev_bts = int(p.get("tsl_bar_ts") or self._proto15m_tsl_bar_ts.get(pid, 0))
+                            locked = bool(int(p.get("profit_40_locked") or 0))
+                            if bts > 0 and bts != prev_bts and (locked or float(p.get("spot_mfe_pts") or 0) >= 40):
+                                apply_bar = True
+                                use_bar = bar15
+                        tick15 = proto15m_exit_tick(
+                            is_long=is_long_spot,
+                            entry=entry,
+                            ltp=ltp,
+                            spot_entry=spot_ent,
+                            spot_idx=spot_idx,
+                            profit_40_locked=bool(int(p.get("profit_40_locked") or 0)),
+                            spot_40_reached=bool(int(p.get("spot_40_reached") or 0)),
+                            option_40_reached=bool(int(p.get("option_40_reached") or 0)),
+                            spot_mfe_pts=float(p.get("spot_mfe_pts") or 0.0),
+                            option_mfe_pts=float(p.get("option_mfe_pts") or 0.0),
+                            highest_ltp=highest_ltp,
+                            tsl_spot=float(p["tsl_spot"]) if p.get("tsl_spot") not in (None, "") else None,
+                            tsl_source=str(p.get("tsl_source") or ""),
+                            bar=use_bar,
+                            apply_bar=apply_bar,
+                        )
+                        if (
+                            tick15.profit_40_locked
+                            and not bool(int(p.get("profit_40_locked") or 0))
+                            and bar15
+                            and not apply_bar
+                        ):
+                            tick15 = proto15m_exit_tick(
+                                is_long=is_long_spot,
+                                entry=entry,
+                                ltp=ltp,
+                                spot_entry=spot_ent,
+                                spot_idx=spot_idx,
+                                profit_40_locked=tick15.profit_40_locked,
+                                spot_40_reached=tick15.spot_40_reached,
+                                option_40_reached=tick15.option_40_reached,
+                                spot_mfe_pts=tick15.spot_mfe_pts,
+                                option_mfe_pts=tick15.option_mfe_pts,
+                                highest_ltp=tick15.highest_ltp,
+                                tsl_spot=tick15.tsl_spot,
+                                tsl_source=tick15.tsl_source,
+                                bar=bar15,
+                                apply_bar=True,
+                            )
+                        if tick15.tsl_bar_ts and pid:
+                            self._proto15m_tsl_bar_ts[pid] = int(tick15.tsl_bar_ts)
+                        p["proto_exit_status"] = proto15m_status_line(tick15)
+                        p["proto_tsl_text"] = proto15m_status_line(tick15)
+                        cur.execute(
+                            """
+                            UPDATE positions SET highest_ltp=?, spot_mfe_pts=?, option_mfe_pts=?,
+                            profit_40_locked=?, spot_40_reached=?, option_40_reached=?,
+                            tsl_spot=?, tsl_source=?, tsl_bar_ts=?
+                            WHERE position_id=?
+                            """,
+                            (
+                                tick15.highest_ltp,
+                                tick15.spot_mfe_pts,
+                                tick15.option_mfe_pts,
+                                1 if tick15.profit_40_locked else 0,
+                                1 if tick15.spot_40_reached else 0,
+                                1 if tick15.option_40_reached else 0,
+                                tick15.tsl_spot,
+                                tick15.tsl_source or "",
+                                int(tick15.tsl_bar_ts or 0),
+                                pid,
+                            ),
+                        )
+                        if tick15.should_close:
+                            should_close = True
+                            exit_reason = tick15.exit_reason or "PROTO15M_EXIT"
                     elif spot_ent > 0 and spot_tgt > 0 and spot_sl > 0:
                         use_rev_trail = sid_pos.startswith("CROSSOVER") and bool(
                             int(p.get("reversal_candle_trail") or 0)
@@ -9187,9 +9284,7 @@ class QuantTerminalBackend:
                                     "trail_after_target_enabled", True
                                 )
                             )
-                            proto_trail_on = is_proto15_trail and bool(
-                                (self.scanner_cfg.get("ema8_prototype") or {}).get("trail_after_target_enabled", True)
-                            )
+                            proto_trail_on = False  # 15m prototype uses proto15m_exit_tick (+40 lock / green-low TSL)
                             if proto1hr_trail_on:
                                 from analyst.ema8_prototype_1hr_8510 import prototype_trail_tick
 
@@ -9287,7 +9382,9 @@ class QuantTerminalBackend:
                         if now_dt.strftime("%H:%M") >= proto_eod_hm:
                             should_close = True
                             exit_reason = f"EOD_SQUARE_OFF_{proto_eod_hm}"
-                    elif sid_eod.startswith("EMA8_PROTOTYPE"):
+                    elif sid_eod.startswith("EMA8_PROTOTYPE") and not sid_eod.startswith(
+                        "EMA8_PROTOTYPE_1HR"
+                    ):
                         proto_eod_hm = str(
                             (self.scanner_cfg.get("ema8_prototype") or {}).get("square_off_time")
                             or self.cfg.get("eod_square_off_time", "15:20")
@@ -9295,15 +9392,6 @@ class QuantTerminalBackend:
                         if now_dt.strftime("%H:%M") >= proto_eod_hm:
                             should_close = True
                             exit_reason = f"EOD_SQUARE_OFF_{proto_eod_hm}"
-                        else:
-                            init_tgt = float(p.get("initial_target") or target)
-                            init_sl = float(p.get("initial_sl") or sl)
-                            if ltp >= init_tgt:
-                                should_close = True
-                                exit_reason = "OPTION_TARGET_HIT"
-                            elif ltp <= init_sl:
-                                should_close = True
-                                exit_reason = "OPTION_SL_HIT"
                     else:
                         proto_eod_hm = str(self.cfg.get("eod_square_off_time", "15:20")).strip()[:5]
                         if now_dt.strftime("%H:%M") >= proto_eod_hm:
