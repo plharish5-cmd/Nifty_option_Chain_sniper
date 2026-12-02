@@ -994,6 +994,38 @@
             padding: 6px 10px !important;
         }
         .lane-ctrl-bar label { cursor: pointer; }
+        .real-daily-stop-bar .rds-toggle {
+            border-radius: 6px;
+            padding: 4px 10px;
+            font-size: 10px;
+            font-weight: 800;
+            cursor: pointer;
+            border: 2px solid #475569;
+            background: #334155;
+            color: #94a3b8;
+        }
+        .real-daily-stop-bar .rds-toggle[data-kind="profit"][data-on="1"] {
+            background: #10b981;
+            color: #ffffff;
+            border-color: #34d399;
+            box-shadow: 0 0 0 1px rgba(16, 185, 129, 0.45);
+        }
+        .real-daily-stop-bar .rds-toggle[data-kind="loss"][data-on="1"] {
+            background: #d97706;
+            color: #ffffff;
+            border-color: #fbbf24;
+            box-shadow: 0 0 0 1px rgba(251, 191, 36, 0.4);
+        }
+        .real-daily-stop-bar .rds-rule-summary {
+            flex: 1 1 100%;
+            width: 100%;
+            font-size: 10.5px;
+            color: #e2e8f0;
+            font-weight: 600;
+            line-height: 1.35;
+            margin-top: 2px;
+        }
+        .real-daily-stop-bar .rds-save { font-weight: 700; min-width: 4.5em; }
         .cockpit-lane-grid .filter-group {
             border-radius: 999px;
             background: rgba(8, 12, 22, 0.65);
@@ -2265,16 +2297,17 @@ input[type=checkbox],input[type=radio] { min-width:14px; min-height:14px; }
                         <div class="lane-ctrl-bar real-daily-stop-bar" data-rds-bucket="flagship" style="flex-wrap:wrap;gap:6px 10px;margin:6px 0;font-size:10px;">
                             <span style="font-weight:700;color:#f97316;">Daily Real-Money Stop</span>
                             <span class="rds-today-pts" style="color:#94a3b8;font-family:var(--font-mono);">real today: opt — · spot —</span>
-                            <label>Stop After Profit <button type="button" class="secondary-btn rds-toggle" data-kind="profit" style="padding:2px 8px;">OFF</button>
-                            <select class="rds-pts" data-kind="profit_pts" style="background:#0f172a;color:#e2e8f0;font-size:10px;border:1px solid #334155;border-radius:4px;">
+                            <button type="button" class="rds-toggle" data-kind="profit" data-on="0">Profit Cap: DISABLED</button>
+                            <select class="rds-pts" data-kind="profit_pts" title="Profit cap pts" style="background:#0f172a;color:#e2e8f0;font-size:10px;border:1px solid #334155;border-radius:4px;">
                                 <option value="40">40 pts</option><option value="50">50 pts</option><option value="60">60 pts</option>
                                 <option value="70">70 pts</option><option value="80">80 pts</option><option value="100">100 pts</option>
-                            </select></label>
-                            <label>Stop After SL <button type="button" class="secondary-btn rds-toggle" data-kind="loss" style="padding:2px 8px;">OFF</button>
-                            <select class="rds-pts" data-kind="loss_pts" style="background:#0f172a;color:#e2e8f0;font-size:10px;border:1px solid #334155;border-radius:4px;">
+                            </select>
+                            <button type="button" class="rds-toggle" data-kind="loss" data-on="0">SL Cap: DISABLED</button>
+                            <select class="rds-pts" data-kind="loss_pts" title="SL cap pts" style="background:#0f172a;color:#e2e8f0;font-size:10px;border:1px solid #334155;border-radius:4px;">
                                 <option value="40">40 pts</option><option value="50">50 pts</option><option value="60">60 pts</option>
                                 <option value="70">70 pts</option><option value="80">80 pts</option><option value="100">100 pts</option>
-                            </select></label>
+                            </select>
+                            <div class="rds-rule-summary">Active Rule: UNRESTRICTED (Profit Cap DISABLED · SL Cap DISABLED)</div>
                             <span class="rds-halt" style="display:none;font-weight:800;color:#fbbf24;"></span>
                             <button type="button" class="secondary-btn rds-reset" style="padding:2px 8px;display:none;">Reset Halt</button>
                             <span class="rds-save" style="color:#64748b;"></span>
@@ -2313,16 +2346,17 @@ input[type=checkbox],input[type=radio] { min-width:14px; min-height:14px; }
                         <div class="lane-ctrl-bar real-daily-stop-bar" data-rds-bucket="reversal" style="flex-wrap:wrap;gap:6px 10px;margin-top:4px;font-size:10px;">
                             <span style="font-weight:700;color:#f97316;">Daily Real-Money Stop</span>
                             <span class="rds-today-pts" style="color:#94a3b8;font-family:var(--font-mono);">real today: opt — · spot —</span>
-                            <label>Stop After Profit <button type="button" class="secondary-btn rds-toggle" data-kind="profit" style="padding:2px 8px;">OFF</button>
-                            <select class="rds-pts" data-kind="profit_pts" style="background:#0f172a;color:#e2e8f0;font-size:10px;border:1px solid #334155;border-radius:4px;">
+                            <button type="button" class="rds-toggle" data-kind="profit" data-on="0">Profit Cap: DISABLED</button>
+                            <select class="rds-pts" data-kind="profit_pts" title="Profit cap pts" style="background:#0f172a;color:#e2e8f0;font-size:10px;border:1px solid #334155;border-radius:4px;">
                                 <option value="40">40 pts</option><option value="50">50 pts</option><option value="60">60 pts</option>
                                 <option value="70">70 pts</option><option value="80">80 pts</option><option value="100">100 pts</option>
-                            </select></label>
-                            <label>Stop After SL <button type="button" class="secondary-btn rds-toggle" data-kind="loss" style="padding:2px 8px;">OFF</button>
-                            <select class="rds-pts" data-kind="loss_pts" style="background:#0f172a;color:#e2e8f0;font-size:10px;border:1px solid #334155;border-radius:4px;">
+                            </select>
+                            <button type="button" class="rds-toggle" data-kind="loss" data-on="0">SL Cap: DISABLED</button>
+                            <select class="rds-pts" data-kind="loss_pts" title="SL cap pts" style="background:#0f172a;color:#e2e8f0;font-size:10px;border:1px solid #334155;border-radius:4px;">
                                 <option value="40">40 pts</option><option value="50">50 pts</option><option value="60">60 pts</option>
                                 <option value="70">70 pts</option><option value="80">80 pts</option><option value="100">100 pts</option>
-                            </select></label>
+                            </select>
+                            <div class="rds-rule-summary">Active Rule: UNRESTRICTED (Profit Cap DISABLED · SL Cap DISABLED)</div>
                             <span class="rds-halt" style="display:none;font-weight:800;color:#fbbf24;"></span>
                             <button type="button" class="secondary-btn rds-reset" style="padding:2px 8px;display:none;">Reset Halt</button>
                             <span class="rds-save" style="color:#64748b;"></span>
@@ -2394,16 +2428,17 @@ input[type=checkbox],input[type=radio] { min-width:14px; min-height:14px; }
                         <div class="lane-ctrl-bar real-daily-stop-bar" data-rds-bucket="ema8_prototype" style="flex-wrap:wrap;gap:6px 10px;margin-top:4px;font-size:10px;">
                             <span style="font-weight:700;color:#f97316;">Daily Real-Money Stop</span>
                             <span class="rds-today-pts" style="color:#94a3b8;font-family:var(--font-mono);">real today: opt — · spot —</span>
-                            <label>Stop After Profit <button type="button" class="secondary-btn rds-toggle" data-kind="profit" style="padding:2px 8px;">OFF</button>
-                            <select class="rds-pts" data-kind="profit_pts" style="background:#0f172a;color:#e2e8f0;font-size:10px;border:1px solid #334155;border-radius:4px;">
+                            <button type="button" class="rds-toggle" data-kind="profit" data-on="0">Profit Cap: DISABLED</button>
+                            <select class="rds-pts" data-kind="profit_pts" title="Profit cap pts" style="background:#0f172a;color:#e2e8f0;font-size:10px;border:1px solid #334155;border-radius:4px;">
                                 <option value="40">40 pts</option><option value="50">50 pts</option><option value="60">60 pts</option>
                                 <option value="70">70 pts</option><option value="80">80 pts</option><option value="100">100 pts</option>
-                            </select></label>
-                            <label>Stop After SL <button type="button" class="secondary-btn rds-toggle" data-kind="loss" style="padding:2px 8px;">OFF</button>
-                            <select class="rds-pts" data-kind="loss_pts" style="background:#0f172a;color:#e2e8f0;font-size:10px;border:1px solid #334155;border-radius:4px;">
+                            </select>
+                            <button type="button" class="rds-toggle" data-kind="loss" data-on="0">SL Cap: DISABLED</button>
+                            <select class="rds-pts" data-kind="loss_pts" title="SL cap pts" style="background:#0f172a;color:#e2e8f0;font-size:10px;border:1px solid #334155;border-radius:4px;">
                                 <option value="40">40 pts</option><option value="50">50 pts</option><option value="60">60 pts</option>
                                 <option value="70">70 pts</option><option value="80">80 pts</option><option value="100">100 pts</option>
-                            </select></label>
+                            </select>
+                            <div class="rds-rule-summary">Active Rule: UNRESTRICTED (Profit Cap DISABLED · SL Cap DISABLED)</div>
                             <span class="rds-halt" style="display:none;font-weight:800;color:#fbbf24;"></span>
                             <button type="button" class="secondary-btn rds-reset" style="padding:2px 8px;display:none;">Reset Halt</button>
                             <span class="rds-save" style="color:#64748b;"></span>
@@ -2560,16 +2595,17 @@ input[type=checkbox],input[type=radio] { min-width:14px; min-height:14px; }
                         <div class="lane-ctrl-bar real-daily-stop-bar" data-rds-bucket="ema8_prototype_1hr" style="flex-wrap:wrap;gap:6px 10px;margin-top:4px;font-size:10px;">
                             <span style="font-weight:700;color:#f97316;">Daily Real-Money Stop</span>
                             <span class="rds-today-pts" style="color:#94a3b8;font-family:var(--font-mono);">real today: opt — · spot —</span>
-                            <label>Stop After Profit <button type="button" class="secondary-btn rds-toggle" data-kind="profit" style="padding:2px 8px;">OFF</button>
-                            <select class="rds-pts" data-kind="profit_pts" style="background:#0f172a;color:#e2e8f0;font-size:10px;border:1px solid #334155;border-radius:4px;">
+                            <button type="button" class="rds-toggle" data-kind="profit" data-on="0">Profit Cap: DISABLED</button>
+                            <select class="rds-pts" data-kind="profit_pts" title="Profit cap pts" style="background:#0f172a;color:#e2e8f0;font-size:10px;border:1px solid #334155;border-radius:4px;">
                                 <option value="40">40 pts</option><option value="50">50 pts</option><option value="60">60 pts</option>
                                 <option value="70">70 pts</option><option value="80">80 pts</option><option value="100">100 pts</option>
-                            </select></label>
-                            <label>Stop After SL <button type="button" class="secondary-btn rds-toggle" data-kind="loss" style="padding:2px 8px;">OFF</button>
-                            <select class="rds-pts" data-kind="loss_pts" style="background:#0f172a;color:#e2e8f0;font-size:10px;border:1px solid #334155;border-radius:4px;">
+                            </select>
+                            <button type="button" class="rds-toggle" data-kind="loss" data-on="0">SL Cap: DISABLED</button>
+                            <select class="rds-pts" data-kind="loss_pts" title="SL cap pts" style="background:#0f172a;color:#e2e8f0;font-size:10px;border:1px solid #334155;border-radius:4px;">
                                 <option value="40">40 pts</option><option value="50">50 pts</option><option value="60">60 pts</option>
                                 <option value="70">70 pts</option><option value="80">80 pts</option><option value="100">100 pts</option>
-                            </select></label>
+                            </select>
+                            <div class="rds-rule-summary">Active Rule: UNRESTRICTED (Profit Cap DISABLED · SL Cap DISABLED)</div>
                             <span class="rds-halt" style="display:none;font-weight:800;color:#fbbf24;"></span>
                             <button type="button" class="secondary-btn rds-reset" style="padding:2px 8px;display:none;">Reset Halt</button>
                             <span class="rds-save" style="color:#64748b;"></span>
@@ -3653,6 +3689,32 @@ input[type=checkbox],input[type=radio] { min-width:14px; min-height:14px; }
         function armRealStopLock(bucket, ms) {
             _realStopLockUntil[bucket] = Date.now() + (ms == null ? 2500 : ms);
         }
+        function styleRealDailyStopToggle(btn, isOn) {
+            if (!btn) return;
+            btn.dataset.on = isOn ? "1" : "0";
+            const kind = btn.getAttribute("data-kind");
+            if (kind === "profit") {
+                btn.textContent = isOn ? "Profit Cap: ENABLED" : "Profit Cap: DISABLED";
+            } else {
+                btn.textContent = isOn ? "SL Cap: ENABLED" : "SL Cap: DISABLED";
+            }
+        }
+        function refreshRealDailyStopRuleSummary(bar) {
+            if (!bar) return;
+            const el = bar.querySelector(".rds-rule-summary");
+            if (!el) return;
+            const profitOn = bar.querySelector('.rds-toggle[data-kind="profit"]')?.dataset.on === "1";
+            const lossOn = bar.querySelector('.rds-toggle[data-kind="loss"]')?.dataset.on === "1";
+            const pp = Number(bar.querySelector('.rds-pts[data-kind="profit_pts"]')?.value || 40);
+            const lp = Number(bar.querySelector('.rds-pts[data-kind="loss_pts"]')?.value || 40);
+            if (!profitOn && !lossOn) {
+                el.textContent = "Active Rule: UNRESTRICTED (Profit Cap DISABLED · SL Cap DISABLED)";
+                return;
+            }
+            const profitPart = profitOn ? `Profit Cap ENABLED (+${pp} pts)` : "Profit Cap DISABLED";
+            const lossPart = lossOn ? `SL Cap ENABLED (-${lp} pts)` : "SL Cap DISABLED";
+            el.textContent = `Active Rule: ${profitPart} · ${lossPart}`;
+        }
         function applyRealDailyStopUI(bucket, d) {
             if (!d || typeof d !== "object") return;
             const bar = document.querySelector(`.real-daily-stop-bar[data-rds-bucket="${bucket}"]`);
@@ -3661,10 +3723,7 @@ input[type=checkbox],input[type=radio] { min-width:14px; min-height:14px; }
             const setToggle = (kind, on) => {
                 const btn = bar.querySelector(`.rds-toggle[data-kind="${kind}"]`);
                 if (!btn || locked) return;
-                const isOn = !!on;
-                btn.textContent = isOn ? "ON" : "OFF";
-                btn.dataset.on = isOn ? "1" : "0";
-                btn.style.color = isOn ? "#22c55e" : "#94a3b8";
+                styleRealDailyStopToggle(btn, !!on);
             };
             if ("real_profit_stop_enabled" in d) setToggle("profit", d.real_profit_stop_enabled);
             if ("real_loss_stop_enabled" in d) setToggle("loss", d.real_loss_stop_enabled);
@@ -3688,6 +3747,7 @@ input[type=checkbox],input[type=radio] { min-width:14px; min-height:14px; }
                 haltEl.textContent = d.real_daily_halt_reason || "REAL STOPPED TODAY";
             }
             if (resetBtn) resetBtn.style.display = halted ? "inline" : "none";
+            refreshRealDailyStopRuleSummary(bar);
         }
         function collectRealDailyStopPayload(bar) {
             const profitOn = bar.querySelector('.rds-toggle[data-kind="profit"]')?.dataset.on === "1";
@@ -3703,24 +3763,33 @@ input[type=checkbox],input[type=radio] { min-width:14px; min-height:14px; }
             armRealStopLock(bucket, 2500);
             const bar = document.querySelector(`.real-daily-stop-bar[data-rds-bucket="${bucket}"]`);
             const stat = bar?.querySelector(".rds-save");
+            let res;
+            let d = {};
             try {
-                const res = await fetch("/api/scanner/real_daily_stop", {
+                res = await fetch("/api/scanner/real_daily_stop", {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
                     body: JSON.stringify({ strategy: bucket, ...payload }),
                 });
-                const d = await res.json().catch(() => ({}));
-                if (!res.ok || d.ok === false) throw new Error(d.error || `HTTP ${res.status}`);
+                d = await res.json().catch(() => ({}));
+                if (!res.ok || d.ok === false) {
+                    const errText = String(d.error || res.statusText || "Request failed").trim();
+                    const err = new Error(errText);
+                    err.httpStatus = res.status;
+                    throw err;
+                }
                 applyRealDailyStopUI(bucket, d);
                 if (stat) {
-                    stat.textContent = "Saved";
+                    stat.textContent = "Saved ✓";
                     stat.style.color = "#34d399";
-                    setTimeout(() => { stat.textContent = ""; }, 2200);
+                    setTimeout(() => { stat.textContent = ""; stat.style.color = "#64748b"; }, 2800);
                 }
                 return d;
             } catch (e) {
+                const http = e.httpStatus || (res && res.status) || 0;
+                const detail = (e && e.message) ? String(e.message) : "network error";
                 if (stat) {
-                    stat.textContent = "Save failed";
+                    stat.textContent = http ? `Save failed (HTTP ${http}): ${detail}` : `Save failed: ${detail}`;
                     stat.style.color = "#f87171";
                 }
                 throw e;
@@ -3731,17 +3800,21 @@ input[type=checkbox],input[type=radio] { min-width:14px; min-height:14px; }
                 const bucket = bar.getAttribute("data-rds-bucket");
                 if (!bucket || bar.dataset.rdsWired === "1") return;
                 bar.dataset.rdsWired = "1";
+                bar.querySelectorAll(".rds-toggle").forEach(btn => styleRealDailyStopToggle(btn, btn.dataset.on === "1"));
+                refreshRealDailyStopRuleSummary(bar);
                 const post = () => saveRealDailyStop(bucket, collectRealDailyStopPayload(bar)).catch(() => {});
                 bar.querySelectorAll(".rds-toggle").forEach(btn => {
                     btn.addEventListener("click", () => {
                         const on = btn.dataset.on === "1";
-                        btn.dataset.on = on ? "0" : "1";
-                        btn.textContent = on ? "OFF" : "ON";
-                        btn.style.color = on ? "#94a3b8" : "#22c55e";
+                        styleRealDailyStopToggle(btn, !on);
+                        refreshRealDailyStopRuleSummary(bar);
                         post();
                     });
                 });
-                bar.querySelectorAll(".rds-pts").forEach(sel => sel.addEventListener("change", post));
+                bar.querySelectorAll(".rds-pts").forEach(sel => sel.addEventListener("change", () => {
+                    refreshRealDailyStopRuleSummary(bar);
+                    post();
+                }));
                 const resetBtn = bar.querySelector(".rds-reset");
                 if (resetBtn) {
                     resetBtn.addEventListener("click", () => {

@@ -247,3 +247,29 @@ def test_live_halted_downgrades_to_paper_without_reject(tmp_path):
 
     asyncio.run(run())
     b.broker.place_order.assert_not_called()
+
+
+@pytest.mark.parametrize("bucket", ["ema8_prototype", "ema8_prototype_1hr", "flagship", "reversal"])
+def test_update_real_daily_stop_config_accepts_payload(tmp_path, bucket):
+    from analyst.real_daily_stop_8510 import BUCKET_CFG_KEY
+
+    b = object.__new__(QuantTerminalBackend)
+    b.scanner_cfg = {v: {} for v in BUCKET_CFG_KEY.values()}
+    b.cfg = {"scanner": b.scanner_cfg}
+    b.config_path = tmp_path / "terminal8510_config.json"
+    b.config_path.write_text("{}", encoding="utf-8")
+    b.ledger_db = str(tmp_path / "ledger.sqlite3")
+    b._sync_ema8_prototype_desk_status = lambda: None
+    b._sync_reversal_crossover_desk_status = lambda: None
+    b.strategy_status = {}
+
+    payload = {
+        "real_profit_stop_enabled": True,
+        "real_profit_stop_pts": 50,
+        "real_loss_stop_enabled": True,
+        "real_loss_stop_pts": 60,
+    }
+    out = b.update_real_daily_stop_config(bucket, payload)
+    assert out.get("ok") is True
+    assert out["real_profit_stop_pts"] == 50
+    assert out["real_loss_stop_enabled"] is True
