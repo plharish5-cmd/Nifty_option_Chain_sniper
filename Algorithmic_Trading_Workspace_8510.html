@@ -2262,6 +2262,23 @@ input[type=checkbox],input[type=radio] { min-width:14px; min-height:14px; }
                             <input type="checkbox" id="chkFlagshipOrTrend" checked onchange="toggleScannerGate('flagship_or_8ema_require_trend', this.checked);">
                             <span><b>OR 8 EMA entry must agree with Daily + 1H trend</b> (long only when both up, short only when both down)</span>
                         </label>
+                        <div class="lane-ctrl-bar real-daily-stop-bar" data-rds-bucket="flagship" style="flex-wrap:wrap;gap:6px 10px;margin:6px 0;font-size:10px;">
+                            <span style="font-weight:700;color:#f97316;">Daily Real-Money Stop</span>
+                            <span class="rds-today-pts" style="color:#94a3b8;font-family:var(--font-mono);">real today: opt — · spot —</span>
+                            <label>Stop After Profit <button type="button" class="secondary-btn rds-toggle" data-kind="profit" style="padding:2px 8px;">OFF</button>
+                            <select class="rds-pts" data-kind="profit_pts" style="background:#0f172a;color:#e2e8f0;font-size:10px;border:1px solid #334155;border-radius:4px;">
+                                <option value="40">40 pts</option><option value="50">50 pts</option><option value="60">60 pts</option>
+                                <option value="70">70 pts</option><option value="80">80 pts</option><option value="100">100 pts</option>
+                            </select></label>
+                            <label>Stop After SL <button type="button" class="secondary-btn rds-toggle" data-kind="loss" style="padding:2px 8px;">OFF</button>
+                            <select class="rds-pts" data-kind="loss_pts" style="background:#0f172a;color:#e2e8f0;font-size:10px;border:1px solid #334155;border-radius:4px;">
+                                <option value="40">40 pts</option><option value="50">50 pts</option><option value="60">60 pts</option>
+                                <option value="70">70 pts</option><option value="80">80 pts</option><option value="100">100 pts</option>
+                            </select></label>
+                            <span class="rds-halt" style="display:none;font-weight:800;color:#fbbf24;"></span>
+                            <button type="button" class="secondary-btn rds-reset" style="padding:2px 8px;display:none;">Reset Halt</button>
+                            <span class="rds-save" style="color:#64748b;"></span>
+                        </div>
                         <div class="strat-rules-section">
                             <div class="panel-heading">Flagship rules</div>
                             <div class="strat-rules-body">
@@ -2292,6 +2309,23 @@ input[type=checkbox],input[type=radio] { min-width:14px; min-height:14px; }
                             <label>Route <select id="revExecMode" style="background:#0f172a;color:#e2e8f0;font-size:10px;"><option value="PAPER_ONLY">PAPER</option><option value="LIVE_ALLOWED">LIVE</option></select></label>
                             <label style="color:#fecaca;font-weight:600;" title="Desk LIVE + route LIVE + this ON = real orders for Reversal only"><input type="checkbox" id="revLiveTrade"> Real money this lane</label>
                             <label><button type="button" class="secondary-btn" style="padding:4px 10px;font-size:10px;" onclick="saveReversalRevampCfg()">Save reversal</button></label>
+                        </div>
+                        <div class="lane-ctrl-bar real-daily-stop-bar" data-rds-bucket="reversal" style="flex-wrap:wrap;gap:6px 10px;margin-top:4px;font-size:10px;">
+                            <span style="font-weight:700;color:#f97316;">Daily Real-Money Stop</span>
+                            <span class="rds-today-pts" style="color:#94a3b8;font-family:var(--font-mono);">real today: opt — · spot —</span>
+                            <label>Stop After Profit <button type="button" class="secondary-btn rds-toggle" data-kind="profit" style="padding:2px 8px;">OFF</button>
+                            <select class="rds-pts" data-kind="profit_pts" style="background:#0f172a;color:#e2e8f0;font-size:10px;border:1px solid #334155;border-radius:4px;">
+                                <option value="40">40 pts</option><option value="50">50 pts</option><option value="60">60 pts</option>
+                                <option value="70">70 pts</option><option value="80">80 pts</option><option value="100">100 pts</option>
+                            </select></label>
+                            <label>Stop After SL <button type="button" class="secondary-btn rds-toggle" data-kind="loss" style="padding:2px 8px;">OFF</button>
+                            <select class="rds-pts" data-kind="loss_pts" style="background:#0f172a;color:#e2e8f0;font-size:10px;border:1px solid #334155;border-radius:4px;">
+                                <option value="40">40 pts</option><option value="50">50 pts</option><option value="60">60 pts</option>
+                                <option value="70">70 pts</option><option value="80">80 pts</option><option value="100">100 pts</option>
+                            </select></label>
+                            <span class="rds-halt" style="display:none;font-weight:800;color:#fbbf24;"></span>
+                            <button type="button" class="secondary-btn rds-reset" style="padding:2px 8px;display:none;">Reset Halt</button>
+                            <span class="rds-save" style="color:#64748b;"></span>
                         </div>
                         <div id="revOiBlockLine" class="oi-board-oneline">OI · CE — · PE —</div>
                         <div id="reversalOiPanel" class="strat-oi-panel lane-hctrl-grid proto-oi-strip" style="margin-top:4px;">
@@ -2356,6 +2390,23 @@ input[type=checkbox],input[type=radio] { min-width:14px; min-height:14px; }
                             <label><input type="radio" name="protoExec" id="protoExecPaper" value="PAPER_ONLY"> PAPER_ONLY</label>
                             <span style="color:#475569;">|</span>
                             <label style="color:#fecaca;font-weight:600;"><input type="checkbox" id="protoLiveTrade"> Real money this lane</label>
+                        </div>
+                        <div class="lane-ctrl-bar real-daily-stop-bar" data-rds-bucket="ema8_prototype" style="flex-wrap:wrap;gap:6px 10px;margin-top:4px;font-size:10px;">
+                            <span style="font-weight:700;color:#f97316;">Daily Real-Money Stop</span>
+                            <span class="rds-today-pts" style="color:#94a3b8;font-family:var(--font-mono);">real today: opt — · spot —</span>
+                            <label>Stop After Profit <button type="button" class="secondary-btn rds-toggle" data-kind="profit" style="padding:2px 8px;">OFF</button>
+                            <select class="rds-pts" data-kind="profit_pts" style="background:#0f172a;color:#e2e8f0;font-size:10px;border:1px solid #334155;border-radius:4px;">
+                                <option value="40">40 pts</option><option value="50">50 pts</option><option value="60">60 pts</option>
+                                <option value="70">70 pts</option><option value="80">80 pts</option><option value="100">100 pts</option>
+                            </select></label>
+                            <label>Stop After SL <button type="button" class="secondary-btn rds-toggle" data-kind="loss" style="padding:2px 8px;">OFF</button>
+                            <select class="rds-pts" data-kind="loss_pts" style="background:#0f172a;color:#e2e8f0;font-size:10px;border:1px solid #334155;border-radius:4px;">
+                                <option value="40">40 pts</option><option value="50">50 pts</option><option value="60">60 pts</option>
+                                <option value="70">70 pts</option><option value="80">80 pts</option><option value="100">100 pts</option>
+                            </select></label>
+                            <span class="rds-halt" style="display:none;font-weight:800;color:#fbbf24;"></span>
+                            <button type="button" class="secondary-btn rds-reset" style="padding:2px 8px;display:none;">Reset Halt</button>
+                            <span class="rds-save" style="color:#64748b;"></span>
                         </div>
                         <div id="protoOiBlockLine" class="oi-board-oneline">OI · CE — · PE —</div>
                         <div id="protoOiStrip" class="lane-hctrl-grid proto-oi-strip" style="margin-top:4px;">
@@ -2505,6 +2556,23 @@ input[type=checkbox],input[type=radio] { min-width:14px; min-height:14px; }
                             <label style="cursor:pointer;"><input type="radio" name="proto1hr_gtt_target_pct" id="proto1hrGtt50" value="50" checked> 50%</label>
                             <label style="cursor:pointer;"><input type="radio" name="proto1hr_gtt_target_pct" id="proto1hrGtt60" value="60"> 60%</label>
                             <label style="cursor:pointer;"><input type="radio" name="proto1hr_gtt_target_pct" id="proto1hrGtt70" value="70"> 70%</label>
+                        </div>
+                        <div class="lane-ctrl-bar real-daily-stop-bar" data-rds-bucket="ema8_prototype_1hr" style="flex-wrap:wrap;gap:6px 10px;margin-top:4px;font-size:10px;">
+                            <span style="font-weight:700;color:#f97316;">Daily Real-Money Stop</span>
+                            <span class="rds-today-pts" style="color:#94a3b8;font-family:var(--font-mono);">real today: opt — · spot —</span>
+                            <label>Stop After Profit <button type="button" class="secondary-btn rds-toggle" data-kind="profit" style="padding:2px 8px;">OFF</button>
+                            <select class="rds-pts" data-kind="profit_pts" style="background:#0f172a;color:#e2e8f0;font-size:10px;border:1px solid #334155;border-radius:4px;">
+                                <option value="40">40 pts</option><option value="50">50 pts</option><option value="60">60 pts</option>
+                                <option value="70">70 pts</option><option value="80">80 pts</option><option value="100">100 pts</option>
+                            </select></label>
+                            <label>Stop After SL <button type="button" class="secondary-btn rds-toggle" data-kind="loss" style="padding:2px 8px;">OFF</button>
+                            <select class="rds-pts" data-kind="loss_pts" style="background:#0f172a;color:#e2e8f0;font-size:10px;border:1px solid #334155;border-radius:4px;">
+                                <option value="40">40 pts</option><option value="50">50 pts</option><option value="60">60 pts</option>
+                                <option value="70">70 pts</option><option value="80">80 pts</option><option value="100">100 pts</option>
+                            </select></label>
+                            <span class="rds-halt" style="display:none;font-weight:800;color:#fbbf24;"></span>
+                            <button type="button" class="secondary-btn rds-reset" style="padding:2px 8px;display:none;">Reset Halt</button>
+                            <span class="rds-save" style="color:#64748b;"></span>
                         </div>
                         <div id="proto1hrFilterStatus" style="display:none; font-size:10.5px; font-weight:700; margin-top:2px;"></div>
                         <div id="proto1hrRiskLine" style="font-size:10.5px; color:#94a3b8; margin-top:4px; line-height:1.35;">
@@ -3576,6 +3644,111 @@ input[type=checkbox],input[type=radio] { min-width:14px; min-height:14px; }
                 r.textContent = v.route || "—";
                 r.style.color = v.route_live ? "#fecaca" : "#94a3b8";
             }
+        }
+
+        const _realStopLockUntil = {};
+        function realStopUiLocked(bucket) {
+            return (_realStopLockUntil[bucket] || 0) > Date.now();
+        }
+        function armRealStopLock(bucket, ms) {
+            _realStopLockUntil[bucket] = Date.now() + (ms == null ? 2500 : ms);
+        }
+        function applyRealDailyStopUI(bucket, d) {
+            if (!d || typeof d !== "object") return;
+            const bar = document.querySelector(`.real-daily-stop-bar[data-rds-bucket="${bucket}"]`);
+            if (!bar) return;
+            const locked = realStopUiLocked(bucket);
+            const setToggle = (kind, on) => {
+                const btn = bar.querySelector(`.rds-toggle[data-kind="${kind}"]`);
+                if (!btn || locked) return;
+                const isOn = !!on;
+                btn.textContent = isOn ? "ON" : "OFF";
+                btn.dataset.on = isOn ? "1" : "0";
+                btn.style.color = isOn ? "#22c55e" : "#94a3b8";
+            };
+            if ("real_profit_stop_enabled" in d) setToggle("profit", d.real_profit_stop_enabled);
+            if ("real_loss_stop_enabled" in d) setToggle("loss", d.real_loss_stop_enabled);
+            bar.querySelectorAll(".rds-pts").forEach(sel => {
+                if (locked && document.activeElement === sel) return;
+                const kind = sel.getAttribute("data-kind");
+                const key = kind === "profit_pts" ? "real_profit_stop_pts" : "real_loss_stop_pts";
+                if (key in d) sel.value = String(d[key]);
+            });
+            const ptsEl = bar.querySelector(".rds-today-pts");
+            if (ptsEl && ("real_today_opt_pts" in d || "real_today_spot_pts" in d)) {
+                const o = d.real_today_opt_pts != null ? Number(d.real_today_opt_pts).toFixed(1) : "—";
+                const s = d.real_today_spot_pts != null ? Number(d.real_today_spot_pts).toFixed(1) : "—";
+                ptsEl.textContent = `real today: opt ${o} · spot ${s}`;
+            }
+            const haltEl = bar.querySelector(".rds-halt");
+            const resetBtn = bar.querySelector(".rds-reset");
+            const halted = !!d.real_daily_halted;
+            if (haltEl) {
+                haltEl.style.display = halted ? "inline" : "none";
+                haltEl.textContent = d.real_daily_halt_reason || "REAL STOPPED TODAY";
+            }
+            if (resetBtn) resetBtn.style.display = halted ? "inline" : "none";
+        }
+        function collectRealDailyStopPayload(bar) {
+            const profitOn = bar.querySelector('.rds-toggle[data-kind="profit"]')?.dataset.on === "1";
+            const lossOn = bar.querySelector('.rds-toggle[data-kind="loss"]')?.dataset.on === "1";
+            return {
+                real_profit_stop_enabled: profitOn,
+                real_profit_stop_pts: Number(bar.querySelector('.rds-pts[data-kind="profit_pts"]')?.value || 40),
+                real_loss_stop_enabled: lossOn,
+                real_loss_stop_pts: Number(bar.querySelector('.rds-pts[data-kind="loss_pts"]')?.value || 40),
+            };
+        }
+        async function saveRealDailyStop(bucket, payload) {
+            armRealStopLock(bucket, 2500);
+            const bar = document.querySelector(`.real-daily-stop-bar[data-rds-bucket="${bucket}"]`);
+            const stat = bar?.querySelector(".rds-save");
+            try {
+                const res = await fetch("/api/scanner/real_daily_stop", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ strategy: bucket, ...payload }),
+                });
+                const d = await res.json().catch(() => ({}));
+                if (!res.ok || d.ok === false) throw new Error(d.error || `HTTP ${res.status}`);
+                applyRealDailyStopUI(bucket, d);
+                if (stat) {
+                    stat.textContent = "Saved";
+                    stat.style.color = "#34d399";
+                    setTimeout(() => { stat.textContent = ""; }, 2200);
+                }
+                return d;
+            } catch (e) {
+                if (stat) {
+                    stat.textContent = "Save failed";
+                    stat.style.color = "#f87171";
+                }
+                throw e;
+            }
+        }
+        function wireRealDailyStopBars() {
+            document.querySelectorAll(".real-daily-stop-bar").forEach(bar => {
+                const bucket = bar.getAttribute("data-rds-bucket");
+                if (!bucket || bar.dataset.rdsWired === "1") return;
+                bar.dataset.rdsWired = "1";
+                const post = () => saveRealDailyStop(bucket, collectRealDailyStopPayload(bar)).catch(() => {});
+                bar.querySelectorAll(".rds-toggle").forEach(btn => {
+                    btn.addEventListener("click", () => {
+                        const on = btn.dataset.on === "1";
+                        btn.dataset.on = on ? "0" : "1";
+                        btn.textContent = on ? "OFF" : "ON";
+                        btn.style.color = on ? "#94a3b8" : "#22c55e";
+                        post();
+                    });
+                });
+                bar.querySelectorAll(".rds-pts").forEach(sel => sel.addEventListener("change", post));
+                const resetBtn = bar.querySelector(".rds-reset");
+                if (resetBtn) {
+                    resetBtn.addEventListener("click", () => {
+                        saveRealDailyStop(bucket, { reset_real_daily_stop: true }).catch(() => {});
+                    });
+                }
+            });
         }
 
         function proto1hrFilterUiLocked() {
@@ -5389,11 +5562,18 @@ input[type=checkbox],input[type=radio] { min-width:14px; min-height:14px; }
                             applyReversalOiFilterUI(rv);
                             renderReversalOiFilters(sc.strategies.crossover_reversal, data.desk8600_board);
                             renderOiDecisionBoard("revOiDecisionBoard", sc.strategies.crossover_reversal);
+                            if (!realStopUiLocked("reversal")) {
+                                applyRealDailyStopUI("reversal", { ...rv, ...(sc.strategies.crossover_reversal || {}) });
+                            }
                         }
                         const sDailySr = document.getElementById("stratStatus_daily_sr");
                         const sDailyTrend = document.getElementById("stratStatus_daily_trend");
                         const flagship = sc.strategies.flagship_1h;
                         if (sH1 && flagship) {
+                            if (!realStopUiLocked("flagship")) {
+                                const fpStop = (sc.scanner_gates && sc.scanner_gates.flagship_1h_pa) || {};
+                                applyRealDailyStopUI("flagship", { ...fpStop, ...flagship });
+                            }
                             sH1.textContent = flagship.state;
                             const st = flagship.state || "";
                             const bull = st === "TRIGGERED" || st === "ARMED";
@@ -5449,6 +5629,7 @@ input[type=checkbox],input[type=radio] { min-width:14px; min-height:14px; }
                                 pb.className = isPaused ? "strat-money-badge paper-only" : (live ? "strat-money-badge live-eligible" : "strat-money-badge paper-only");
                             }
                             applyEma8ProtoFilterUI(ep);
+                            if (!realStopUiLocked("ema8_prototype")) applyRealDailyStopUI("ema8_prototype", ep);
                             renderProtoOiFilters(ep, data.desk8600_board);
                             renderOiDecisionBoard("protoOiDecisionBoard", ep);
                             if (ep.oi_3m_feature) applyOi3mFeatureUI(ep.oi_3m_feature);
@@ -5467,6 +5648,7 @@ input[type=checkbox],input[type=radio] { min-width:14px; min-height:14px; }
                                 ep1Bk.style.color = isPaused ? "#ef4444" : "#64748b";
                             }
                             if (!proto1hrFilterUiLocked()) applyEma8Proto1hrFilterUI(ep1);
+                            if (!realStopUiLocked("ema8_prototype_1hr")) applyRealDailyStopUI("ema8_prototype_1hr", ep1);
                             const c2c = document.getElementById("proto1hrC2cBanner");
                             const rl = document.getElementById("proto1hrRiskLine");
                             if (rl && ep1.risk_status_line) rl.textContent = ep1.risk_status_line;
@@ -7100,6 +7282,7 @@ input[type=checkbox],input[type=radio] { min-width:14px; min-height:14px; }
         loadBollingerGate();
         wireEma8PrototypeFilterRadios();
         wireEma8Proto1hrFilterRadios();
+        wireRealDailyStopBars();
         wireReversalOiFilters();
         wireOi3mFeatureControls();
         loadEma8PrototypeFilters();

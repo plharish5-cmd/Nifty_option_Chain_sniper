@@ -1099,6 +1099,23 @@ async def api_ema8_proto1hr_filters_post(req: Request):
         return JSONResponse(status_code=500, content={"ok": False, "error": str(exc)})
 
 
+@app.post("/api/scanner/real_daily_stop")
+async def api_real_daily_stop(req: Request):
+    try:
+        data = await req.json()
+    except Exception:
+        data = {}
+    if not isinstance(data, dict):
+        data = {}
+    bucket = data.get("strategy") or data.get("bucket") or ""
+    updates = {k: v for k, v in data.items() if k not in ("strategy", "bucket")}
+    try:
+        return JSONResponse(content=backend.update_real_daily_stop_config(bucket, updates))
+    except Exception as exc:
+        log.exception("[REAL_DAILY_STOP] update failed: %s", exc)
+        return JSONResponse(status_code=500, content={"ok": False, "error": str(exc)})
+
+
 @app.post("/api/scanner/ema8_prototype/filters")
 async def api_ema8_proto_filters_post(req: Request):
     try:

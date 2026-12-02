@@ -455,7 +455,7 @@ def get_filter_config(engine: Any) -> Dict[str, Any]:
     c = load_ema8_prototype_1hr_cfg(engine.scanner_cfg)
     from analyst.ema8_prototype_1hr_exit_8510 import normalize_gtt_pct, normalize_sl_mode, proto1hr_risk_status_line
 
-    return {
+    out = {
         "ok": True,
         "enabled": bool(c.get("enabled", False)),
         "live_trade_enabled": bool(c.get("live_trade_enabled", False)),
@@ -474,6 +474,13 @@ def get_filter_config(engine: Any) -> Dict[str, Any]:
         "reentry_after_stop_loss": bool(c.get("reentry_after_stop_loss", False)),
         "e8_refresh_seconds": float(c.get("e8_refresh_seconds", 3.0) or 3.0),
     }
+    try:
+        from analyst.real_daily_stop_8510 import real_stop_telemetry
+
+        out.update(real_stop_telemetry(engine, "ema8_prototype_1hr"))
+    except Exception:
+        pass
+    return out
 
 
 def update_filter_config(engine: Any, updates: Dict[str, Any]) -> Dict[str, Any]:
@@ -495,6 +502,11 @@ def update_filter_config(engine: Any, updates: Dict[str, Any]) -> Dict[str, Any]
         "touch_tol_slow_pts",
         "sl_mode",
         "gtt_target_pct",
+        "real_profit_stop_enabled",
+        "real_profit_stop_pts",
+        "real_loss_stop_enabled",
+        "real_loss_stop_pts",
+        "reset_real_daily_stop",
     }
     block = engine.scanner_cfg.setdefault(CFG_KEY, {})
     if not isinstance(block, dict):
@@ -516,6 +528,9 @@ def update_filter_config(engine: Any, updates: Dict[str, Any]) -> Dict[str, Any]
             block[k] = normalize_gtt_pct({**block, "gtt_target_pct": v})
         else:
             block[k] = v
+    from analyst.real_daily_stop_8510 import apply_real_stop_updates
+
+    apply_real_stop_updates(block, {k: v for k, v in (updates or {}).items() if k.startswith("real_") or k == "reset_real_daily_stop"})
     try:
         import json
 

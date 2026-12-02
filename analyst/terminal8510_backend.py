@@ -7037,6 +7037,16 @@ class QuantTerminalBackend:
                 fp["live_trade_enabled"] = fp_u["live_trade_enabled"] is True or str(
                     fp_u["live_trade_enabled"]
                 ).lower() in ("true", "1", "on", "yes")
+            from analyst.real_daily_stop_8510 import apply_real_stop_updates
+
+            apply_real_stop_updates(
+                fp,
+                {
+                    k: v
+                    for k, v in fp_u.items()
+                    if k.startswith("real_") or k == "reset_real_daily_stop"
+                },
+            )
             self.scanner_cfg["flagship_1h_pa"] = fp
         for k, v in (updates or {}).items():
             if k not in allowed:
@@ -7066,8 +7076,9 @@ class QuantTerminalBackend:
 
     def get_reversal_revamp_config(self) -> Dict[str, Any]:
         from analyst.reversal_revamp_8510 import load_reversal_cfg
+        from analyst.real_daily_stop_8510 import real_stop_telemetry
 
-        return {"ok": True, **load_reversal_cfg(self.scanner_cfg)}
+        return {"ok": True, **load_reversal_cfg(self.scanner_cfg), **real_stop_telemetry(self, "reversal")}
 
     def update_reversal_revamp_config(self, updates: Dict[str, Any]) -> Dict[str, Any]:
         from analyst.reversal_revamp_8510 import DEFAULT_REVERSAL_CFG, load_reversal_cfg
@@ -7100,6 +7111,12 @@ class QuantTerminalBackend:
         for key, default in DEFAULT_REVERSAL_CFG.items():
             if key not in cur:
                 cur[key] = default
+        from analyst.real_daily_stop_8510 import apply_real_stop_updates
+
+        apply_real_stop_updates(
+            cur,
+            {k: v for k, v in u.items() if k.startswith("real_") or k == "reset_real_daily_stop"},
+        )
         self.scanner_cfg["reversal"] = cur
         self.cfg["scanner"] = self.scanner_cfg
         try:
@@ -7114,7 +7131,9 @@ class QuantTerminalBackend:
         from analyst.ema8_prototype_8510 import load_ema8_prototype_cfg, normalize_arm_mode
 
         c = load_ema8_prototype_cfg(self.scanner_cfg)
-        return {
+        from analyst.real_daily_stop_8510 import real_stop_telemetry
+
+        out = {
             "ok": True,
             "enabled": bool(c.get("enabled", True)),
             "execution_mode": str(c.get("execution_mode", "LIVE_ALLOWED")),
@@ -7134,12 +7153,19 @@ class QuantTerminalBackend:
             "touch_tol_slow_pts": float(c.get("touch_tol_slow_pts", 0.0)),
             "oi_filters": dict(c.get("oi_filters") or {}),
         }
+        out.update(real_stop_telemetry(self, "ema8_prototype"))
+        return out
 
     def update_ema8_prototype_filter_config(self, updates: Dict[str, Any]) -> Dict[str, Any]:
         allowed = {
             "enabled",
             "execution_mode",
             "live_trade_enabled",
+            "real_profit_stop_enabled",
+            "real_profit_stop_pts",
+            "real_loss_stop_enabled",
+            "real_loss_stop_pts",
+            "reset_real_daily_stop",
             "ribbon_filter_enabled",
             "ribbon_max_pts",
             "ema_separation_enabled",
@@ -7199,8 +7225,21 @@ class QuantTerminalBackend:
                     elif ok == "max_age_sec":
                         merged[ok] = float(ov)
                 block["oi_filters"] = merged
+            elif k in (
+                "real_profit_stop_enabled",
+                "real_loss_stop_enabled",
+                "reset_real_daily_stop",
+            ):
+                pass  # handled below
+            elif k in ("real_profit_stop_pts", "real_loss_stop_pts"):
+                from analyst.real_daily_stop_8510 import normalize_pts
+
+                block[k] = normalize_pts(v)
             else:
                 block[k] = v
+        from analyst.real_daily_stop_8510 import apply_real_stop_updates
+
+        apply_real_stop_updates(block, {k: v for k, v in (updates or {}).items() if k.startswith("real_") or k == "reset_real_daily_stop"})
         self.cfg["scanner"] = self.scanner_cfg
         try:
             with open(self.config_path, "w", encoding="utf-8") as f:
@@ -7210,6 +7249,33 @@ class QuantTerminalBackend:
             log.warning("Could not persist ema8_prototype config: %s", exc)
         self._sync_ema8_prototype_desk_status()
         return self.get_ema8_prototype_filter_config()
+
+    def update_real_daily_stop_config(self, bucket: str, updates: Dict[str, Any]) -> Dict[str, Any]:
+        from analyst.real_daily_stop_8510 import BUCKET_CFG_KEY, apply_real_stop_updates, real_stop_telemetry
+
+        bucket_u = str(bucket or "").strip()
+        if bucket_u not in BUCKET_CFG_KEY:
+            return {"ok": False, "error": f"Unknown strategy bucket: {bucket}"}
+        key = BUCKET_CFG_KEY[bucket_u]
+        block = self.scanner_cfg.setdefault(key, {})
+        if not isinstance(block, dict):
+            self.scanner_cfg[key] = block = {}
+        apply_real_stop_updates(block, updates or {})
+        self.cfg["scanner"] = self.scanner_cfg
+        try:
+            with open(self.config_path, "w", encoding="utf-8") as f:
+                json.dump(self.cfg, f, indent=2)
+        except Exception as exc:
+            log.warning("Could not persist real_daily_stop (%s): %s", bucket_u, exc)
+        if bucket_u == "ema8_prototype":
+            self._sync_ema8_prototype_desk_status()
+        elif bucket_u == "ema8_prototype_1hr":
+            from analyst.ema8_prototype_1hr_desk_8510 import sync_desk_status
+
+            sync_desk_status(self)
+        elif bucket_u == "reversal":
+            self._sync_reversal_crossover_desk_status()
+        return {"ok": True, "strategy": bucket_u, **real_stop_telemetry(self, bucket_u)}
 
     def log_ema8_prototype_1hr_event(self, **kw: Any) -> None:
         from analyst.ema8_prototype_1hr_desk_8510 import log_event
@@ -8834,6 +8900,31 @@ class QuantTerminalBackend:
                 row = dict(strategies.get(key) or {})
                 row["oi_decision_board"] = {"error": type(exc).__name__}
                 strategies[key] = row
+        try:
+            from analyst.real_daily_stop_8510 import SCANNER_ROW_KEY, attach_real_stop_to_row
+
+            for bucket, row_key in SCANNER_ROW_KEY.items():
+                attach_real_stop_to_row(self, strategies.setdefault(row_key, {}), bucket)
+        except Exception:
+            pass
+        rev_cfg = __import__(
+            "analyst.reversal_revamp_8510", fromlist=["load_reversal_cfg"]
+        ).load_reversal_cfg(self.scanner_cfg)
+        try:
+            from analyst.real_daily_stop_8510 import real_stop_telemetry
+
+            rev_cfg = {**rev_cfg, **real_stop_telemetry(self, "reversal")}
+        except Exception:
+            pass
+        fp_gate = self.get_scanner_gate_config().get("flagship_1h_pa") or {}
+        try:
+            from analyst.real_daily_stop_8510 import real_stop_telemetry
+
+            fp_gate = {**fp_gate, **real_stop_telemetry(self, "flagship")}
+        except Exception:
+            pass
+        gate_cfg = self.get_scanner_gate_config()
+        gate_cfg["flagship_1h_pa"] = fp_gate
         return {
             "ok": True,
             "enabled": self.scanner_enabled,
@@ -8850,7 +8941,7 @@ class QuantTerminalBackend:
             "ema8_prototype_1hr_view": self._ema8_prototype_1hr_view(),
             "algo_strike_selection": self.algo_strike_selection,
             "tolerance_pts": float(self.scanner_cfg.get("tolerance_pts", 20.0)),
-            "scanner_gates": self.get_scanner_gate_config(),
+            "scanner_gates": gate_cfg,
             "party_switch_enabled": bool(self.scanner_cfg.get("party_switch_enabled", True)),
             "bollinger_master_off": not bool(self.scanner_cfg.get("bollinger_enabled", True)),
             "matrix_scalp_enabled": self._matrix_scalp_scanner_active(),
@@ -8862,9 +8953,7 @@ class QuantTerminalBackend:
             "ema_lane_lock": __import__("analyst.ema_lane_lock_8510", fromlist=["lane_lock_snapshot"]).lane_lock_snapshot(
                 getattr(self, "_ema_lane_lock", {})
             ),
-            "reversal_revamp": __import__(
-                "analyst.reversal_revamp_8510", fromlist=["load_reversal_cfg"]
-            ).load_reversal_cfg(self.scanner_cfg),
+            "reversal_revamp": rev_cfg,
             "desk_scope_8510": {
                 **__import__(
                     "analyst.desk_scope_8510", fromlist=["load_desk_scope"]
@@ -10615,6 +10704,8 @@ class QuantTerminalBackend:
             if live_route["route"] != "LIVE":
                 mode = "PAPER_ONLY"
 
+            sid = str((spot_context or {}).get("strategy_id") or strategy_id or "")
+
             # Per-lane downgrade: only Prototype / Reversal / 1H PA with desk arm +
             # lane LIVE_ALLOWED + live_trade_enabled may keep mode live. Ribbon,
             # Matrix, unknown ids, and explicit REAL_ALGO_PAPER stay paper-only.
@@ -10622,7 +10713,6 @@ class QuantTerminalBackend:
             if mode != "PAPER_ONLY":
                 from analyst.lane_live_routing_8510 import order_will_be_paper
 
-                sid = str((spot_context or {}).get("strategy_id") or strategy_id or "")
                 force_paper = (
                     str(source or "").upper() == "REAL_ALGO_PAPER"
                     or order_will_be_paper(self, sid)
@@ -10630,6 +10720,14 @@ class QuantTerminalBackend:
                 if force_paper:
                     mode = "PAPER_ONLY"
                     proto_lane_paper = sid.upper().startswith("EMA8_PROTOTYPE")
+
+            if mode != "PAPER_ONLY":
+                from analyst.real_daily_stop_8510 import real_money_is_halted
+
+                halted, halt_reason, _hb = real_money_is_halted(self, sid)
+                if halted:
+                    mode = "PAPER_ONLY"
+                    log.info("%s", halt_reason)
 
             # 8600 Ticket lane route switch: PAPER_ONLY for this lane never sends
             # a real order. Downgrade only, and only for this lane.
