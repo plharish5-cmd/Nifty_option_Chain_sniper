@@ -1609,5 +1609,28 @@ def main() -> int:
     return 0
 
 
+
+
+# --- In-App System Health Strip Probe (8510 + 8600) ---
+_HEALTH_8600_CACHE = {"ts": 0.0, "up": False}
+
+@app.get("/api/health_strip")
+def api_health_strip(force: int = 0):
+    import time as _t, urllib.request as _ur
+    from datetime import datetime as _dt, timezone as _tz, timedelta as _td
+    now = _t.time()
+    if force or (now - _HEALTH_8600_CACHE["ts"]) > 2.5:
+        up = False
+        try:
+            with _ur.urlopen("http://127.0.0.1:8600/", timeout=0.6) as resp:
+                up = (resp.status == 200)
+        except Exception:
+            up = False
+        _HEALTH_8600_CACHE["ts"] = now
+        _HEALTH_8600_CACHE["up"] = up
+    ist = _dt.now(_tz(_td(hours=5, minutes=30))).strftime("%H:%M:%S")
+    return {"ok": True, "port_8510": True, "port_8600": _HEALTH_8600_CACHE["up"], "checked_at_ist": ist}
+
+
 if __name__ == "__main__":
     raise SystemExit(main())
