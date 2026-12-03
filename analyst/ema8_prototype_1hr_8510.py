@@ -74,7 +74,17 @@ DEFAULT_CFG: Dict[str, Any] = {
     "oi_direction_filter_enabled": False,
     # No new entry from the desk's square-off time: a trade opened then would
     # be closed by the 15:20 rule on the next pass.
-    "no_entry_from_hm": "15:20",
+    "no_entry_from_hm": "14:30",
+    "last_entry_hhmm": "14:30",
+    "live_trade_enabled": True,
+    "checklist_enabled": True,
+    "tier2_min_pass": 4,
+    "target_mode": "40",
+    "profit_lock_pts": 40.0,
+    "real_profit_stop_enabled": True,
+    "real_profit_stop_pts": 40,
+    "real_loss_stop_enabled": True,
+    "real_loss_stop_pts": 100,
     "oi_filters": {
         "mode": "log_only",
         "rule": "all_agree",

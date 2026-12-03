@@ -354,6 +354,16 @@ def evaluate_on_closed_1h_bar(
         oi_3m_read=oi3_read,
         oi_3m_feature=oi3_feat,
     )
+    from analyst.ema8_prototype_1hr_checklist import gate_signals_before_entry, checklist_summary_for_ui
+
+    live = float(spot_price or 0.0)
+    if live <= 0:
+        live = float((engine.cached_telemetry.get("spot") or {}).get("price") or 0.0)
+    proto_sigs, checklist_telem = gate_signals_before_entry(
+        engine, proto_sigs, b60, live, cfg, _state(engine), board_reads=brd, b15=None
+    )
+    proto_st["trend_checklist"] = checklist_telem
+    proto_st["trend_checklist_ui"] = checklist_summary_for_ui(checklist_telem)
     signals.extend(proto_sigs)
     prev = dict(engine.strategy_status.get(STATUS_KEY) or {})
     prev.update(proto_st)
@@ -473,7 +483,20 @@ def get_filter_config(engine: Any) -> Dict[str, Any]:
         "reentry_same_side": bool(c.get("reentry_same_side", True)),
         "reentry_after_stop_loss": bool(c.get("reentry_after_stop_loss", False)),
         "e8_refresh_seconds": float(c.get("e8_refresh_seconds", 3.0) or 3.0),
+        "checklist_enabled": bool(c.get("checklist_enabled", True)),
+        "tier2_min_pass": int(c.get("tier2_min_pass", 4)),
+        "target_mode": str(c.get("target_mode", "40")),
+        "profit_lock_pts": float(c.get("profit_lock_pts", 40.0)),
+        "target_pts": float(c.get("target_pts", 40.0)),
+        "sl_pts": float(c.get("sl_pts", 100.0)),
+        "last_entry_hhmm": str(c.get("last_entry_hhmm", "14:30")),
     }
+    telem = getattr(engine, "_proto1hr_checklist", None) or (engine.strategy_status.get(STATUS_KEY) or {}).get("trend_checklist")
+    if isinstance(telem, dict):
+        from analyst.ema8_prototype_1hr_checklist import checklist_summary_for_ui
+
+        out["trend_checklist"] = telem
+        out["trend_checklist_ui"] = checklist_summary_for_ui(telem)
     try:
         from analyst.real_daily_stop_8510 import real_stop_telemetry
 
@@ -507,6 +530,13 @@ def update_filter_config(engine: Any, updates: Dict[str, Any]) -> Dict[str, Any]
         "real_loss_stop_enabled",
         "real_loss_stop_pts",
         "reset_real_daily_stop",
+        "checklist_enabled",
+        "tier2_min_pass",
+        "target_mode",
+        "profit_lock_pts",
+        "target_pts",
+        "sl_pts",
+        "last_entry_hhmm",
     }
     block = engine.scanner_cfg.setdefault(CFG_KEY, {})
     if not isinstance(block, dict):
@@ -531,6 +561,16 @@ def update_filter_config(engine: Any, updates: Dict[str, Any]) -> Dict[str, Any]
     from analyst.real_daily_stop_8510 import apply_real_stop_updates
 
     apply_real_stop_updates(block, {k: v for k, v in (updates or {}).items() if k.startswith("real_") or k == "reset_real_daily_stop"})
+    if "target_mode" in (updates or {}):
+        tm = str(block.get("target_mode", "40")).upper()
+        if tm == "30":
+            block["target_pts"] = 30.0
+        elif tm in ("40", ""):
+            block["target_pts"] = 40.0
+        elif tm == "WICK_SR_TRAIL":
+            block["target_pts"] = float(block.get("target_pts", 40.0) or 40.0)
+    if "sl_pts" not in block:
+        block["sl_pts"] = float(block.get("sl_pts", 100.0) or 100.0)
     try:
         import json
 
@@ -674,6 +714,9 @@ async def start_intrabar_worker(engine: Any) -> None:
                 if oi3_feat.get("enabled")
                 else None
             )
+            from analyst.nse_spot_candles_8510 import resample_nse_15m
+
+            b15 = resample_nse_15m(df1.set_index("dt")) if not df1.empty else None
             sigs, st = await asyncio.to_thread(
                 evaluate_ema8_prototype_1hr_intrabar,
                 b60,
@@ -693,6 +736,18 @@ async def start_intrabar_worker(engine: Any) -> None:
                 desk8600_sources=board.get("sources"),
                 scanner_cfg=engine.scanner_cfg,
             )
+            from analyst.ema8_prototype_1hr_checklist import gate_signals_before_entry, checklist_summary_for_ui
+
+            sigs, checklist_telem = gate_signals_before_entry(
+                engine,
+                sigs,
+                b60,
+                spot,
+                cfg,
+                _state(engine),
+                board_reads=board_reads,
+                b15=b15,
+            )
             try:
                 from analyst.desk8600_lane_gating_8510 import record_gating_audits
 
@@ -711,6 +766,10 @@ async def start_intrabar_worker(engine: Any) -> None:
             prev = dict(engine.strategy_status.get(STATUS_KEY) or {})
             prev.update(st)
             prev["ema_stale"] = False
+            prev["trend_checklist"] = checklist_telem
+            prev["trend_checklist_ui"] = checklist_summary_for_ui(checklist_telem)
+            if sigs and checklist_telem and not checklist_telem.get("allowed"):
+                prev["block_reason"] = "; ".join((checklist_telem.get("block_reasons") or [])[:3])
             engine.strategy_status[STATUS_KEY] = prev
             try:
                 from analyst.decision_audit_8510 import record_evaluation

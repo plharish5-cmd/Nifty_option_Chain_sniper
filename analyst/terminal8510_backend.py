@@ -8876,10 +8876,18 @@ class QuantTerminalBackend:
                        execution_mode=cfg.get("execution_mode"), enabled=bool(cfg.get("enabled", True)),
                        live_trade_enabled=bool(cfg.get("live_trade_enabled", False)))
             if key == "ema8_prototype_1hr":
+                st1 = self.strategy_status.get("ema8_prototype_1hr") or {}
+                checklist = getattr(self, "_proto1hr_checklist", None) or st1.get("trend_checklist")
                 row.update(
                     sl_mode=normalize_sl_mode(cfg),
                     gtt_target_pct=normalize_gtt_pct(cfg),
                     risk_status_line=proto1hr_risk_status_line(cfg),
+                    sl_pts=float(cfg.get("sl_pts", 100.0)),
+                    target_pts=float(cfg.get("target_pts", 40.0)),
+                    target_mode=str(cfg.get("target_mode", "40")),
+                    profit_lock_pts=float(cfg.get("profit_lock_pts", 40.0)),
+                    trend_checklist=checklist,
+                    trend_checklist_ui=st1.get("trend_checklist_ui"),
                 )
         try:
             from analyst.mj_sir_stage_reversal_8510 import load_mj_cfg

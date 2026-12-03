@@ -2646,6 +2646,23 @@ input[type=checkbox],input[type=radio] { min-width:14px; min-height:14px; }
                         <div id="proto1hrRiskLine" style="font-size:10.5px; color:#94a3b8; margin-top:4px; line-height:1.35;">
                             Paper: 3 Lots (50%/60%/70% split) · Real: 1 Lot · +50pt → +4pt C2C
                         </div>
+                        <div id="proto1hrLiveEnabledBadge" class="status-badge badge-neutral" style="margin-top:4px;font-size:10px;">LIVE DISABLED</div>
+                        <div class="lane-ctrl-bar" style="margin-top:4px;font-size:10px;flex-wrap:wrap;">
+                            <span style="font-weight:700;color:#a78bfa;">Risk (1HR)</span>
+                            <label>SL pts <input type="number" id="proto1hrSlPts" min="50" max="200" step="5" value="100" style="width:52px;background:#0f172a;color:#e2e8f0;border:1px solid #475569;border-radius:4px;"></label>
+                            <label>Target <select id="proto1hrTargetMode" style="background:#0f172a;color:#e2e8f0;font-size:10px;">
+                                <option value="30">30 pts</option>
+                                <option value="40" selected>40 pts</option>
+                                <option value="WICK_SR_TRAIL">1H Wick S&amp;R Trail</option>
+                            </select></label>
+                            <label>Profit lock <input type="number" id="proto1hrProfitLockPts" min="20" max="100" step="5" value="40" style="width:48px;background:#0f172a;color:#e2e8f0;border:1px solid #475569;border-radius:4px;"></label>
+                            <button type="button" class="secondary-btn" style="padding:2px 8px;" onclick="saveProto1hrRiskSettings()">Save 1HR risk</button>
+                        </div>
+                        <div id="proto1hrTrendChecklist" style="margin-top:6px;padding:8px 10px;border-radius:8px;background:rgba(15,23,42,0.75);border:1px solid rgba(148,163,184,0.22);font-size:10.5px;color:#cbd5e1;">
+                            <div style="font-weight:800;color:#fbbf24;margin-bottom:4px;">12-Point Trend Identifier</div>
+                            <div id="proto1hrChecklistSummary" style="font-family:var(--font-mono);">Tier 1: — · Tier 2: — · 8 EMA — · Wick R/S —</div>
+                            <div id="proto1hrChecklistBlocks" style="margin-top:4px;color:#94a3b8;line-height:1.35;max-height:4.5em;overflow:auto;"></div>
+                        </div>
                         <div id="proto1hrC2cBanner" style="display:none; font-size:11px; font-weight:800; color:#fbbf24; margin-top:4px;">C2C +4PT ARMED</div>
                         <div class="strat-rules-section">
                             <div class="panel-heading">1HR Prototype lane rules</div>
@@ -3900,6 +3917,46 @@ input[type=checkbox],input[type=radio] { min-width:14px; min-height:14px; }
             }
             const rl = document.getElementById("proto1hrRiskLine");
             if (rl && d.risk_status_line) rl.textContent = d.risk_status_line;
+            if (!uiLock) {
+                const sl = document.getElementById("proto1hrSlPts");
+                if (sl && "sl_pts" in d) sl.value = String(d.sl_pts);
+                const tm = document.getElementById("proto1hrTargetMode");
+                if (tm && d.target_mode) tm.value = String(d.target_mode);
+                const pl = document.getElementById("proto1hrProfitLockPts");
+                if (pl && "profit_lock_pts" in d) pl.value = String(d.profit_lock_pts);
+            }
+            const liveB = document.getElementById("proto1hrLiveEnabledBadge");
+            if (liveB) {
+                const on = !!d.live_trade_enabled && String(d.execution_mode || "").includes("LIVE");
+                liveB.textContent = on ? "LIVE ENABLED (Real Money)" : "PAPER / Real money OFF";
+                liveB.className = "status-badge " + (on ? "badge-bull" : "badge-neutral");
+            }
+            if (d.trend_checklist_ui || d.trend_checklist) renderProto1hrTrendChecklist(d.trend_checklist_ui || d.trend_checklist);
+        }
+
+        function renderProto1hrTrendChecklist(tc) {
+            if (!tc || typeof tc !== "object") return;
+            const sum = document.getElementById("proto1hrChecklistSummary");
+            if (sum) {
+                sum.textContent = `${tc.tier1_line || "Tier 1: —"} · ${tc.tier2_line || "Tier 2: —"} · 8 EMA ${tc.entry_ema8_level ?? "—"} · Wick R ${tc.nearest_resistance ?? "—"} / S ${tc.nearest_support ?? "—"} · SL ${tc.sl_pts ?? "—"} · Tgt ${tc.target_pts ?? "—"}`;
+            }
+            const blk = document.getElementById("proto1hrChecklistBlocks");
+            const reasons = tc.block_reasons || [];
+            if (blk) blk.textContent = reasons.length ? reasons.join(" · ") : (tc.allowed ? "All gates pass — entry permitted when touch fires." : "Waiting for checklist evaluation…");
+        }
+
+        async function saveProto1hrRiskSettings() {
+            armProto1hrFilterLock(2500);
+            const payload = {
+                sl_pts: Number(document.getElementById("proto1hrSlPts")?.value || 100),
+                target_mode: document.getElementById("proto1hrTargetMode")?.value || "40",
+                profit_lock_pts: Number(document.getElementById("proto1hrProfitLockPts")?.value || 40),
+            };
+            try {
+                await saveEma8Proto1hrFilters(payload);
+            } catch (e) {
+                showProto1hrFilterStatus("1HR risk save failed", true);
+            }
         }
 
         async function saveEma8Proto1hrFilters(payload) {
@@ -5754,6 +5811,7 @@ input[type=checkbox],input[type=radio] { min-width:14px; min-height:14px; }
                             }
                             if (!proto1hrFilterUiLocked()) applyEma8Proto1hrFilterUI(ep1);
                             if (!realStopUiLocked("ema8_prototype_1hr")) applyRealDailyStopUI("ema8_prototype_1hr", ep1);
+                            if (ep1?.trend_checklist_ui || ep1?.trend_checklist) renderProto1hrTrendChecklist(ep1.trend_checklist_ui || ep1.trend_checklist);
                             const c2c = document.getElementById("proto1hrC2cBanner");
                             const rl = document.getElementById("proto1hrRiskLine");
                             if (rl && ep1.risk_status_line) rl.textContent = ep1.risk_status_line;

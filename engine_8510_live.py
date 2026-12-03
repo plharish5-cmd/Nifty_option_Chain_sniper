@@ -501,6 +501,8 @@ async def api_telemetry():
     data["telemetry_served_from_cache"] = bool(
         backend.cached_telemetry and backend._telemetry_refresh_inflight
     )
+    ep1 = (backend.strategy_status or {}).get("ema8_prototype_1hr") or {}
+    data["ema8_prototype_1hr_checklist"] = getattr(backend, "_proto1hr_checklist", None) or ep1.get("trend_checklist")
     return JSONResponse(content=data)
 
 
