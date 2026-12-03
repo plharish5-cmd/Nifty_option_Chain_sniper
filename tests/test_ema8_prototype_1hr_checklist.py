@@ -1,4 +1,4 @@
-"""Unit tests for 1HR 8 EMA Prototype 12-point checklist."""
+"""Unit tests for 1HR 8 EMA Prototype 11-point checklist."""
 from __future__ import annotations
 
 import numpy as np

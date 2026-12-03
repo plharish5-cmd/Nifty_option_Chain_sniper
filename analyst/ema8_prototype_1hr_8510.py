@@ -78,7 +78,7 @@ DEFAULT_CFG: Dict[str, Any] = {
     "last_entry_hhmm": "14:30",
     "live_trade_enabled": True,
     "checklist_enabled": True,
-    "tier2_min_pass": 4,
+    "tier2_min_pass": 3,
     "target_mode": "40",
     "profit_lock_pts": 40.0,
     "real_profit_stop_enabled": True,

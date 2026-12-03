@@ -1,4 +1,4 @@
-"""12-point institutional trend identifier for 1HR 8 EMA Prototype (closed 1H bars t-1, t-2 only)."""
+"""11-point Sushen + pro confluence checklist for 1HR 8 EMA Prototype (closed 1H bars t-1, t-2 only)."""
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -13,7 +13,7 @@ IST = ZoneInfo("Asia/Kolkata")
 
 DEFAULT_CHECKLIST_CFG = {
     "checklist_enabled": True,
-    "tier2_min_pass": 4,
+    "tier2_min_pass": 3,
     "target_mode": "40",
     "profit_lock_pts": 40.0,
     "wick_clearance_pts": 40.0,
@@ -126,9 +126,6 @@ def evaluate_1hr_8ema_checklist(
     session_day: str = "",
     now_hm: str = "",
     board_reads: Optional[Dict[str, Any]] = None,
-    htf_close: Optional[float] = None,
-    htf_ema8: Optional[float] = None,
-    prior_day_mid: Optional[float] = None,
     vwap: Optional[float] = None,
     cpr_top: Optional[float] = None,
     cpr_bottom: Optional[float] = None,
@@ -137,7 +134,7 @@ def evaluate_1hr_8ema_checklist(
     ce_doi: Optional[float] = None,
     bridge_opposing: bool = False,
 ) -> Dict[str, Any]:
-    """Evaluate Tier 1 (all 6) + Tier 2 (min N of 6). Uses closed 1H bars at iloc[-2] and iloc[-3]."""
+    """Evaluate Tier 1 (all 6) + Tier 2 (min N of 5). Uses closed 1H bars at iloc[-2] and iloc[-3]."""
     merged = merge_checklist_cfg(cfg)
     if not bool(merged.get("checklist_enabled", True)):
         return {
@@ -185,9 +182,9 @@ def evaluate_1hr_8ema_checklist(
     ribbon1 = abs(e4_1 - e8_1)
     ribbon2 = abs(e4_2 - e8_2)
     slope_ok = 0.12 <= slope <= 0.55 if atr1 > 0 else False
-    trending_up = e8_1 > e8_2
-    trending_dn = e8_1 < e8_2
-    dir_ok = (bull and trending_up) or ((not bull) and trending_dn)
+    e4_up, e4_dn = e4_1 > e4_2, e4_1 < e4_2
+    e8_up, e8_dn = e8_1 > e8_2, e8_1 < e8_2
+    dir_ok = (bull and e4_up and e8_up) or ((not bull) and e4_dn and e8_dn)
     ribbon_ok = ribbon1 >= 0.50 * ribbon2 if ribbon2 > 0 else ribbon1 > 0
     g2 = slope_ok and dir_ok and ribbon_ok
     tier1["2_closed_45deg_slope"] = {
@@ -268,20 +265,6 @@ def evaluate_1hr_8ema_checklist(
         vwap_reason = "" if vwap_ok else "VWAP/CPR anchor mismatch"
     tier2["8_vwap_cpr_anchors"] = {"ok": vwap_ok, "reason": vwap_reason}
 
-    hdc = float(htf_close) if htf_close else spot
-    he8 = float(htf_ema8) if htf_ema8 else spot
-    pmid = float(prior_day_mid) if prior_day_mid else spot
-    if want == "CE":
-        htf_ok = hdc >= he8 and hdc >= pmid
-    else:
-        htf_ok = hdc <= he8 and hdc <= pmid
-    if htf_close is None:
-        htf_ok = True
-        htf_reason = "HTF not wired — pass"
-    else:
-        htf_reason = "" if htf_ok else "HTF regime not aligned"
-    tier2["9_htf_regime_bias"] = {"ok": htf_ok, "reason": htf_reason}
-
     body = abs(float(c.iloc[-2]) - float(o.iloc[-2]))
     rng = max(float(h.iloc[-2]) - float(l.iloc[-2]), 1e-6)
     close_pos = (float(c.iloc[-2]) - float(l.iloc[-2])) / rng
@@ -290,7 +273,7 @@ def evaluate_1hr_8ema_checklist(
         imp_ok = body_ok and close_pos >= 0.75
     else:
         imp_ok = body_ok and close_pos <= 0.25
-    tier2["10_impulse_candle_quality"] = {
+    tier2["9_impulse_candle_quality"] = {
         "ok": imp_ok,
         "reason": "" if imp_ok else "Prior 1H impulse bar quality weak",
     }
@@ -303,7 +286,7 @@ def evaluate_1hr_8ema_checklist(
         ubb = sma + 2 * std
         bb_ok = float(ubb.iloc[-2]) >= float(ubb.iloc[-3])
         bb_reason = "" if bb_ok else "15m upper BB declining"
-    tier2["11_15m_upper_bb_guard"] = {"ok": bb_ok, "reason": bb_reason or ("15m missing — pass" if b15 is None else "")}
+    tier2["10_15m_upper_bb_guard"] = {"ok": bb_ok, "reason": bb_reason or ("15m missing — pass" if b15 is None else "")}
 
     pcr_v = float(pcr) if pcr is not None else None
     pe_v = float(pe_doi) if pe_doi is not None else 0.0
@@ -319,10 +302,10 @@ def evaluate_1hr_8ema_checklist(
         oi_reason = "OI detail missing — bridge-only check"
     else:
         oi_reason = "" if oi_ok else "OI/PCR/8600 bridge opposing"
-    tier2["12_oi_pcr_8600_bridge"] = {"ok": oi_ok, "reason": oi_reason}
+    tier2["11_oi_pcr_8600_bridge"] = {"ok": oi_ok, "reason": oi_reason}
 
     tier2_score = sum(1 for v in tier2.values() if v.get("ok"))
-    tier2_min = int(merged.get("tier2_min_pass", 4))
+    tier2_min = int(merged.get("tier2_min_pass", 3))
     tier2_ok = tier2_score >= tier2_min
 
     for d in (tier1, tier2):
@@ -382,8 +365,8 @@ def _blocked(reason: str, merged: Dict[str, Any], t1: Dict, t2: Dict) -> Dict[st
         "tier1_pass": 0,
         "tier1_total": 6,
         "tier2_score": 0,
-        "tier2_min_pass": int(merged.get("tier2_min_pass", 4)),
-        "tier2_total": 6,
+        "tier2_min_pass": int(merged.get("tier2_min_pass", 3)),
+        "tier2_total": 5,
         "block_reasons": [reason],
         "sl_pts": float(merged.get("sl_pts", 100)),
         "target_pts": _resolve_target_pts(merged),
@@ -426,9 +409,6 @@ def build_context_from_engine(
         pe_doi=bridge.get("pe_doi_delta"),
         ce_doi=bridge.get("ce_doi_delta"),
         bridge_opposing=opposing,
-        htf_close=ind.get("daily_close"),
-        htf_ema8=ind.get("daily_ema8"),
-        prior_day_mid=ind.get("prior_day_mid"),
     )
 
 
@@ -479,7 +459,7 @@ def checklist_summary_for_ui(telem: Optional[Dict[str, Any]]) -> Dict[str, Any]:
         return {}
     return {
         "tier1_line": f"Tier 1: {telem.get('tier1_pass', 0)}/{telem.get('tier1_total', 6)}",
-        "tier2_line": f"Tier 2: {telem.get('tier2_score', 0)}/{telem.get('tier2_total', 6)} (need {telem.get('tier2_min_pass', 4)})",
+        "tier2_line": f"Tier 2: {telem.get('tier2_score', 0)}/{telem.get('tier2_total', 5)} (need {telem.get('tier2_min_pass', 3)})",
         "entry_ema8_level": telem.get("entry_ema8_level"),
         "nearest_resistance": telem.get("nearest_resistance"),
         "nearest_support": telem.get("nearest_support"),

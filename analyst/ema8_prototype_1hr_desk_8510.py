@@ -484,7 +484,7 @@ def get_filter_config(engine: Any) -> Dict[str, Any]:
         "reentry_after_stop_loss": bool(c.get("reentry_after_stop_loss", False)),
         "e8_refresh_seconds": float(c.get("e8_refresh_seconds", 3.0) or 3.0),
         "checklist_enabled": bool(c.get("checklist_enabled", True)),
-        "tier2_min_pass": int(c.get("tier2_min_pass", 4)),
+        "tier2_min_pass": int(c.get("tier2_min_pass", 3)),
         "target_mode": str(c.get("target_mode", "40")),
         "profit_lock_pts": float(c.get("profit_lock_pts", 40.0)),
         "target_pts": float(c.get("target_pts", 40.0)),
