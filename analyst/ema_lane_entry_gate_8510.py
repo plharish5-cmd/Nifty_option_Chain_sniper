@@ -1,7 +1,11 @@
 """Per-lane entry gates for Prototype vs Reversal — isolated from other desk strategies."""
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
+from zoneinfo import ZoneInfo
+
+IST = ZoneInfo("Asia/Kolkata")
 
 from analyst.ema_lane_lock_8510 import (
     LANE_PROTOTYPE,
@@ -12,6 +16,53 @@ from analyst.ema_lane_lock_8510 import (
     release_lane_lock,
     try_acquire_lane_lock,
 )
+
+
+def _normalize_hhmm(raw: Any, default: str) -> str:
+    s = str(raw or default).strip()[:5]
+    parts = s.split(":")
+    if len(parts) != 2:
+        return default
+    try:
+        h, m = int(parts[0]), int(parts[1])
+        return f"{h:02d}:{m:02d}"
+    except (TypeError, ValueError):
+        return default
+
+
+def prototype_late_entry_blocked(
+    scanner_cfg: Optional[Dict[str, Any]],
+    strategy_id: str,
+    now: Optional[datetime] = None,
+) -> tuple[bool, str]:
+    """Block new prototype entries near EOD; exits and non-prototype ids are unaffected."""
+    sid = str(strategy_id or "").upper()
+    scfg = scanner_cfg if isinstance(scanner_cfg, dict) else {}
+    dt = now or datetime.now(IST)
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=IST)
+    else:
+        dt = dt.astimezone(IST)
+    now_hm = dt.strftime("%H:%M")
+
+    if sid.startswith("EMA8_PROTOTYPE_1HR"):
+        from analyst.ema8_prototype_1hr_8510 import load_ema8_prototype_1hr_cfg
+
+        cfg = load_ema8_prototype_1hr_cfg(scfg)
+        cutoff = _normalize_hhmm(cfg.get("last_entry_hhmm"), "14:30")
+        label = "1HR Prototype"
+    elif sid.startswith("EMA8_PROTOTYPE"):
+        from analyst.ema8_prototype_8510 import load_ema8_prototype_cfg
+
+        cfg = load_ema8_prototype_cfg(scfg)
+        cutoff = _normalize_hhmm(cfg.get("last_entry_hhmm"), "15:00")
+        label = "15m Prototype"
+    else:
+        return False, ""
+
+    if now_hm >= cutoff:
+        return True, f"NO TRADE — Past {cutoff} IST late-entry cutoff for {label}"
+    return False, ""
 
 
 def ema_lane_for_strategy(strategy_id: str) -> Optional[str]:

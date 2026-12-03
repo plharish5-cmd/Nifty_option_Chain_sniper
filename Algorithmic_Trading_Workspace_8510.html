@@ -1026,6 +1026,33 @@
             margin-top: 2px;
         }
         .real-daily-stop-bar .rds-save { font-weight: 700; min-width: 4.5em; }
+        .desk-disarmed-banner {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 10px 14px;
+            margin: 8px 0 4px;
+            padding: 10px 14px;
+            border-radius: 8px;
+            border: 2px solid #b45309;
+            background: linear-gradient(90deg, rgba(120, 53, 15, 0.95), rgba(153, 27, 27, 0.85));
+            color: #fff7ed;
+            font-size: 12px;
+            font-weight: 700;
+            line-height: 1.4;
+        }
+        .desk-disarm-pill {
+            display: inline-block;
+            margin-left: 6px;
+            padding: 2px 8px;
+            border-radius: 999px;
+            font-size: 9.5px;
+            font-weight: 800;
+            color: #fff;
+            background: #b45309;
+            border: 1px solid #fbbf24;
+            vertical-align: middle;
+        }
         .cockpit-lane-grid .filter-group {
             border-radius: 999px;
             background: rgba(8, 12, 22, 0.65);
@@ -1842,6 +1869,11 @@ input[type=checkbox],input[type=radio] { min-width:14px; min-height:14px; }
                 </div>
             </div>
 
+            <div id="deskDisarmedBanner" class="desk-disarmed-banner" style="display:none;">
+                <span id="deskDisarmedBannerText">⚠️ DESK LIVE IS DISARMED — Strategies set to &quot;Real money&quot; are currently executing in PAPER ONLY. Click to arm live Dhan orders:</span>
+                <button type="button" class="secondary-btn" id="deskDisarmedArmBtn" onclick="requestRealMoney(true)" style="font-weight:800;background:#dc2626;color:#fff;border-color:#7f1d1d;">ARM LIVE DESK</button>
+            </div>
+
             <!-- Master Execution Mode Selector, Paper Switch, Settings & Kill Switch -->
             <div class="header-toolbar">
                 <div class="status-badge badge-bull" id="paperAlwaysBadge">📝 PAPER: ON (Always)</div>
@@ -2288,7 +2320,7 @@ input[type=checkbox],input[type=radio] { min-width:14px; min-height:14px; }
                         <span class="strat-money-badge live-eligible" title="Routes to Dhan when LIVE TRADING is armed (flagship daily caps apply).">Real money eligible</span>
                         <label style="display:flex; align-items:flex-start; gap:6px; margin:6px 0; font-size:11px; cursor:pointer; color:#e2e8f0;">
                             <input type="checkbox" id="flagshipLiveTrade" onchange="saveFlagshipLaneLive()">
-                            <span><b>Real money this lane</b> (desk LIVE + route LIVE + this ON)</span>
+                            <span><b>Real money this lane</b> (desk LIVE + route LIVE + this ON)<span id="flagshipDisarmPill" class="desk-disarm-pill" style="display:none;">PAPER (Desk Disarmed)</span></span>
                         </label>
                         <label style="display:flex; align-items:flex-start; gap:6px; margin:6px 0 8px; font-size:11px; cursor:pointer; color:#cbd5e1;">
                             <input type="checkbox" id="chkFlagshipOrTrend" checked onchange="toggleScannerGate('flagship_or_8ema_require_trend', this.checked);">
@@ -2340,7 +2372,7 @@ input[type=checkbox],input[type=radio] { min-width:14px; min-height:14px; }
                             <label><input type="checkbox" id="revSep"> EMA separation</label>
                             <label><input type="checkbox" id="revTrail"> candle trail @+20</label>
                             <label>Route <select id="revExecMode" style="background:#0f172a;color:#e2e8f0;font-size:10px;"><option value="PAPER_ONLY">PAPER</option><option value="LIVE_ALLOWED">LIVE</option></select></label>
-                            <label style="color:#fecaca;font-weight:600;" title="Desk LIVE + route LIVE + this ON = real orders for Reversal only"><input type="checkbox" id="revLiveTrade"> Real money this lane</label>
+                            <label style="color:#fecaca;font-weight:600;" title="Desk LIVE + route LIVE + this ON = real orders for Reversal only"><input type="checkbox" id="revLiveTrade"> Real money this lane<span id="revDisarmPill" class="desk-disarm-pill" style="display:none;">PAPER (Desk Disarmed)</span></label>
                             <label><button type="button" class="secondary-btn" style="padding:4px 10px;font-size:10px;" onclick="saveReversalRevampCfg()">Save reversal</button></label>
                         </div>
                         <div class="lane-ctrl-bar real-daily-stop-bar" data-rds-bucket="reversal" style="flex-wrap:wrap;gap:6px 10px;margin-top:4px;font-size:10px;">
@@ -2423,7 +2455,7 @@ input[type=checkbox],input[type=radio] { min-width:14px; min-height:14px; }
                             <label><input type="radio" name="protoExec" id="protoExecLive" value="LIVE_ALLOWED" checked> LIVE_ALLOWED</label>
                             <label><input type="radio" name="protoExec" id="protoExecPaper" value="PAPER_ONLY"> PAPER_ONLY</label>
                             <span style="color:#475569;">|</span>
-                            <label style="color:#fecaca;font-weight:600;"><input type="checkbox" id="protoLiveTrade"> Real money this lane</label>
+                            <label style="color:#fecaca;font-weight:600;"><input type="checkbox" id="protoLiveTrade"> Real money this lane<span id="protoDisarmPill" class="desk-disarm-pill" style="display:none;">PAPER (Desk Disarmed)</span></label>
                         </div>
                         <div class="lane-ctrl-bar real-daily-stop-bar" data-rds-bucket="ema8_prototype" style="flex-wrap:wrap;gap:6px 10px;margin-top:4px;font-size:10px;">
                             <span style="font-weight:700;color:#f97316;">Daily Real-Money Stop</span>
@@ -2580,7 +2612,7 @@ input[type=checkbox],input[type=radio] { min-width:14px; min-height:14px; }
                             <label><input type="radio" name="proto1hrExec" id="proto1hrExecLive" value="LIVE_ALLOWED" checked> LIVE_ALLOWED</label>
                             <label><input type="radio" name="proto1hrExec" id="proto1hrExecPaper" value="PAPER_ONLY"> PAPER_ONLY</label>
                             <span style="color:#475569;">|</span>
-                            <label style="color:#fecaca;font-weight:600;"><input type="checkbox" id="proto1hrLiveTrade"> Real money this lane</label>
+                            <label style="color:#fecaca;font-weight:600;"><input type="checkbox" id="proto1hrLiveTrade"> Real money this lane<span id="proto1hrDisarmPill" class="desk-disarm-pill" style="display:none;">PAPER (Desk Disarmed)</span></label>
                         </div>
                         <div class="lane-ctrl-bar" style="flex-wrap:wrap; gap:6px 12px; margin-top:4px;">
                             <span style="font-weight:700; color:#a78bfa;">SL</span>
@@ -5747,6 +5779,7 @@ input[type=checkbox],input[type=radio] { min-width:14px; min-height:14px; }
                             }
                         }
                         renderFlagshipDesk(sc);
+                        if (typeof updateDeskDisarmedChrome === "function") updateDeskDisarmedChrome(sc);
                     }
                 }
 
@@ -9158,8 +9191,52 @@ function renderStrategyMoneyBadges(s){
  }
 }
 
+window._deskLiveStatus=null;
+window._lastScannerForDisarm=null;
+
+function laneWantsRealMoney(lane) {
+ if (!lane || typeof lane !== "object") return false;
+ const liveRoute = String(lane.execution_mode || "").toUpperCase().includes("LIVE");
+ return liveRoute && !!lane.live_trade_enabled;
+}
+
+function scannerHasRealMoneyLane(sc) {
+ if (!sc) return false;
+ const rv = sc.reversal_revamp || {};
+ if (laneWantsRealMoney(rv)) return true;
+ const gates = sc.scanner_gates || {};
+ const fp = gates.flagship_1h_pa || {};
+ if (laneWantsRealMoney(fp)) return true;
+ const st = sc.strategies || {};
+ return laneWantsRealMoney(st.ema8_prototype)
+  || laneWantsRealMoney(st.ema8_prototype_1hr)
+  || laneWantsRealMoney(st.crossover_reversal);
+}
+
+function updateDeskDisarmedChrome(sc) {
+ if (sc) window._lastScannerForDisarm = sc;
+ const armed = !!(window._deskLiveStatus && window._deskLiveStatus.live_armed);
+ const scan = sc || window._lastScannerForDisarm;
+ const anyReal = scannerHasRealMoneyLane(scan);
+ const banner = document.getElementById("deskDisarmedBanner");
+ if (banner) banner.style.display = !armed && anyReal ? "flex" : "none";
+ const setPill = (id, on) => {
+  const el = document.getElementById(id);
+  if (el) el.style.display = on ? "inline-block" : "none";
+ };
+ const disarmPill = !armed;
+ const rv = (scan && scan.reversal_revamp) || {};
+ const fp = (scan && scan.scanner_gates && scan.scanner_gates.flagship_1h_pa) || {};
+ const st = (scan && scan.strategies) || {};
+ setPill("protoDisarmPill", disarmPill && laneWantsRealMoney(st.ema8_prototype));
+ setPill("proto1hrDisarmPill", disarmPill && laneWantsRealMoney(st.ema8_prototype_1hr));
+ setPill("revDisarmPill", disarmPill && (laneWantsRealMoney(rv) || laneWantsRealMoney(st.crossover_reversal)));
+ setPill("flagshipDisarmPill", disarmPill && laneWantsRealMoney(fp));
+}
+
 function renderLiveStatus(s){
  if(!s)return;
+ window._deskLiveStatus=s;
  const hdr=document.getElementById('liveHeaderState');
  if(hdr){
   hdr.textContent=s.header||'🟢 PAPER ONLY — No Real Orders Will Be Placed';
@@ -9201,6 +9278,7 @@ function renderLiveStatus(s){
   lbl.title=shut?`Outside Live Window (${s.entry_window.start}–${s.entry_window.end} IST)`
                 :'Real orders via Dhan. Requires typed confirmation and an APPROVED backtest verdict.';
  }
+ updateDeskDisarmedChrome(window._lastScannerForDisarm);
 }
 
 async function refreshLiveStatus(){

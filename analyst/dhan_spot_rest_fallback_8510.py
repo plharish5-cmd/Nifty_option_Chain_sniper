@@ -14,17 +14,22 @@ IST = timezone(timedelta(hours=5, minutes=30))
 
 NIFTY_IDX_SEC_ID = 13
 MIN_REST_INTERVAL_SEC = 1.5
+KEEPALIVE_REST_MIN_INTERVAL_SEC = 2.5
 REST_CACHE_TTL_SEC = 2.0
 REST_TIMEOUT_SEC = 2.5
 SPOT_MAX_AGE_SEC = 5.0
 # Keep-alive refreshes BEFORE the entry-block threshold so spot is already fresh
 # when a touch arrives, instead of a single cold at-entry REST attempt.
-SPOT_KEEPALIVE_AGE_SEC = 3.0
+SPOT_KEEPALIVE_AGE_SEC = 3.5
+
+_keepalive_rest_inflight: bool = False
 
 def _reset_throttle_for_tests() -> None:
+    global _keepalive_rest_inflight
     from analyst.marketfeed_scheduler_8510 import _reset_for_tests
 
     _reset_for_tests()
+    _keepalive_rest_inflight = False
 
 
 def _parse_ltp_payload(data: Any) -> Dict[str, float]:
@@ -64,6 +69,8 @@ def _error_from_body(body: Any, status_code: int) -> str:
 async def entry_rest_ltp_lookup(
     broker: Any,
     segment_ids: Dict[str, List[int]],
+    *,
+    min_interval: float = MIN_REST_INTERVAL_SEC,
 ) -> Tuple[Dict[str, float], Optional[str]]:
     """Rate-limited POST /v2/marketfeed/ltp for entry recovery. Returns ({sec_id: price}, error).
 
@@ -84,7 +91,7 @@ async def entry_rest_ltp_lookup(
     if not base or not callable(headers_fn):
         return {}, "broker not configured"
 
-    gate = get_gate(broker, min_interval=MIN_REST_INTERVAL_SEC)
+    gate = get_gate(broker, min_interval=float(min_interval))
 
     # Fresh per-symbol cache for exactly the requested ids → no HTTP.
     cached = gate.cached_prices(req_sids, REST_CACHE_TTL_SEC) if req_sids else None
@@ -209,24 +216,33 @@ def _apply_spot_to_backend(backend: Any, spot: float) -> None:
 
 async def keepalive_nifty_spot(backend: Any, *, market_open: bool) -> bool:
     """Proactive background spot refresh: when the WebSocket spot is older than
-    SPOT_KEEPALIVE_AGE_SEC (3s), pull a fresh REST LTP so spot never reaches the 5s
-    entry-block threshold. Called continuously from a background worker, NOT at entry.
-    Returns True when a refresh was applied. Silent/throttled misses are ignored —
-    the entry-time recover_nifty_spot_for_entry remains the hard fail-closed guard."""
+    SPOT_KEEPALIVE_AGE_SEC, pull a fresh REST LTP (throttled, single-flight) so spot
+    never reaches the 5s entry-block threshold. Called from the background worker."""
+    global _keepalive_rest_inflight
     if not market_open:
         return False
     blob = (getattr(backend, "cached_telemetry", None) or {}).get("spot")
     stale, _age = spot_quote_stale(blob if isinstance(blob, dict) else {}, max_age_sec=SPOT_KEEPALIVE_AGE_SEC)
     if not stale and not (isinstance(blob, dict) and blob.get("is_stale") is True):
         return False
-    prices, err = await entry_rest_ltp_lookup(backend.broker, {"IDX_I": [NIFTY_IDX_SEC_ID]})
-    if err:
+    if _keepalive_rest_inflight:
         return False
-    spot = float(prices.get(str(NIFTY_IDX_SEC_ID)) or prices.get(NIFTY_IDX_SEC_ID) or 0.0)
-    if spot <= 0:
-        return False
-    _apply_spot_to_backend(backend, spot)
-    return True
+    _keepalive_rest_inflight = True
+    try:
+        prices, err = await entry_rest_ltp_lookup(
+            backend.broker,
+            {"IDX_I": [NIFTY_IDX_SEC_ID]},
+            min_interval=KEEPALIVE_REST_MIN_INTERVAL_SEC,
+        )
+        if err:
+            return False
+        spot = float(prices.get(str(NIFTY_IDX_SEC_ID)) or prices.get(NIFTY_IDX_SEC_ID) or 0.0)
+        if spot <= 0:
+            return False
+        _apply_spot_to_backend(backend, spot)
+        return True
+    finally:
+        _keepalive_rest_inflight = False
 
 
 async def recover_option_ltp_for_entry(broker: Any, security_id: str) -> Tuple[Optional[float], Optional[str]]:

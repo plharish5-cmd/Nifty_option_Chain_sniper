@@ -5554,15 +5554,13 @@ class QuantTerminalBackend:
 
     async def start_spot_keepalive_worker(self) -> None:
         """Background NIFTY spot keep-alive. When the WebSocket spot goes stale
-        (>3s), pull a fresh Dhan REST LTP every ~1.5s so spot is already fresh when
-        a touch arrives. Root fix for the 2026-11-25 missed trades: 47/51 entries
-        fail-closed on 'Spot feed STALE' because the only REST recovery was a single
-        cold at-entry attempt. Off the hot path; never raises into the engine."""
+        (>3.5s during market hours), pull a fresh Dhan REST LTP (≥2.5s between calls)
+        so spot is already fresh when a touch arrives. Off the hot path."""
         if getattr(self, "_spot_keepalive_worker_started", False):
             return
         self._spot_keepalive_worker_started = True
-        refresh = float(self.scanner_cfg.get("spot_keepalive_refresh_seconds", 1.5) or 1.5)
-        refresh = max(1.0, min(refresh, 5.0))
+        refresh = float(self.scanner_cfg.get("spot_keepalive_refresh_seconds", 1.0) or 1.0)
+        refresh = max(0.8, min(refresh, 5.0))
         log.info("Spot keep-alive worker started (%.1fs refresh)", refresh)
         while True:
             try:
@@ -8678,6 +8676,18 @@ class QuantTerminalBackend:
                     )
                     continue
 
+                try:
+                    from analyst.ema_lane_entry_gate_8510 import prototype_late_entry_blocked
+
+                    late, late_why = prototype_late_entry_blocked(self.scanner_cfg, strat_id)
+                    if late:
+                        self._record_ema_entry_decision(sig, "BLOCKED", late_why)
+                        log.info("[LATE ENTRY] %s — %s", strat_id, late_why)
+                        self.mark_signal_outcome(signal_uid, False, skip_reason=late_why[:200])
+                        continue
+                except Exception as exc:
+                    log.warning("Late-entry cutoff check failed (%s)", exc)
+
                 order_attempted = True
                 res = await self.execute_order_with_chaser(
                     contract=target_contract,
@@ -10862,6 +10872,21 @@ class QuantTerminalBackend:
                         "rejection_reason": why_entry,
                         "entry_guard": True,
                     }
+                try:
+                    from analyst.ema_lane_entry_gate_8510 import prototype_late_entry_blocked
+
+                    late, late_why = prototype_late_entry_blocked(self.scanner_cfg, sid)
+                    if late:
+                        log.warning("[ENTRY BLOCKED] %s — %s", contract.get("symbol"), late_why)
+                        return {
+                            "ok": False,
+                            "status": "REJECTED",
+                            "error": late_why,
+                            "rejection_reason": late_why,
+                            "entry_guard": True,
+                        }
+                except Exception as exc:
+                    log.warning("Late-entry cutoff check failed (%s)", exc)
 
             # Dhan OI PE-CE Synergy Advisory Check (Advisory-Only & Fail-Open)
             # A third-party website must NEVER block or delay live order flow.
