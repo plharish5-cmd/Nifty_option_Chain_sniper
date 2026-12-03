@@ -2596,6 +2596,12 @@ input[type=checkbox],input[type=radio] { min-width:14px; min-height:14px; }
                                 <span id="stratStatus_ema8_proto1hr" class="status-badge badge-neutral">PAUSED</span>
                             </div>
                         </div>
+                        <div id="proto1hrTrendChecklist" class="proto1hr-trend-id-panel" style="margin:0 0 8px 0;padding:10px 11px;border-radius:9px;background:linear-gradient(180deg,rgba(15,23,42,0.92) 0%,rgba(2,6,23,0.88) 100%);border:1px solid rgba(251,191,36,0.28);box-shadow:0 1px 0 rgba(255,255,255,0.04) inset;font-size:10px;color:#cbd5e1;">
+                            <div id="proto1hrChecklistSummary" style="font-family:var(--font-mono);font-size:10px;line-height:1.45;color:#e2e8f0;font-weight:600;">11-Point Trend Identifier · Tier 1: —/6 · Tier 2: —/5 · 1H 8 EMA: — · Wick R: — / S: — · SL: 100 · Tgt: 40 · Lock: +40</div>
+                            <div id="proto1hrChecklistTier1" style="display:flex;flex-wrap:wrap;gap:4px;margin-top:7px;"></div>
+                            <div id="proto1hrChecklistTier2" style="display:flex;flex-wrap:wrap;gap:4px;margin-top:5px;"></div>
+                            <div id="proto1hrChecklistBlocks" style="margin-top:7px;padding:5px 7px;border-radius:6px;background:rgba(15,23,42,0.65);border:1px solid rgba(71,85,105,0.45);font-size:10px;line-height:1.4;color:#94a3b8;">Waiting for checklist evaluation…</div>
+                        </div>
                         <div id="proto1hrView" style="margin:0; padding:8px 10px; border-radius:8px; background:rgba(15,23,42,0.7); border:1px solid rgba(148,163,184,0.25);">
                             <div id="proto1hrViewHeadline" style="font-size:14px; font-weight:800; color:#e2e8f0;">Waiting for status…</div>
                             <div id="proto1hrViewSub" style="font-size:11px; color:#94a3b8; margin-top:2px;"></div>
@@ -2657,11 +2663,6 @@ input[type=checkbox],input[type=radio] { min-width:14px; min-height:14px; }
                             </select></label>
                             <label>Profit lock <input type="number" id="proto1hrProfitLockPts" min="20" max="100" step="5" value="40" style="width:48px;background:#0f172a;color:#e2e8f0;border:1px solid #475569;border-radius:4px;"></label>
                             <button type="button" class="secondary-btn" style="padding:2px 8px;" onclick="saveProto1hrRiskSettings()">Save 1HR risk</button>
-                        </div>
-                        <div id="proto1hrTrendChecklist" style="margin-top:6px;padding:8px 10px;border-radius:8px;background:rgba(15,23,42,0.75);border:1px solid rgba(148,163,184,0.22);font-size:10.5px;color:#cbd5e1;">
-                            <div style="font-weight:800;color:#fbbf24;margin-bottom:4px;">11-Point Trend Identifier</div>
-                            <div id="proto1hrChecklistSummary" style="font-family:var(--font-mono);">Tier 1: — · Tier 2: — · 8 EMA — · Wick R/S —</div>
-                            <div id="proto1hrChecklistBlocks" style="margin-top:4px;color:#94a3b8;line-height:1.35;max-height:4.5em;overflow:auto;"></div>
                         </div>
                         <div id="proto1hrC2cBanner" style="display:none; font-size:11px; font-weight:800; color:#fbbf24; margin-top:4px;">C2C +4PT ARMED</div>
                         <div class="strat-rules-section">
@@ -3708,7 +3709,8 @@ input[type=checkbox],input[type=radio] { min-width:14px; min-height:14px; }
             head.style.color = tone;
             const sub = document.getElementById("proto1hrViewSub");
             if (sub) sub.textContent = v.sub || "";
-            const steps = v.steps || [];
+            const stepsRaw = v.steps || [];
+            const steps = stepsRaw.map((label, i) => (i === 0 ? "1H 4/8 EMA + 11-Point Gate" : label));
             const stepsEl = document.getElementById("proto1hrViewSteps");
             if (stepsEl) stepsEl.innerHTML = steps.map((label, i) => {
                 const done = v.step > i, now = v.step === i;
@@ -3931,18 +3933,91 @@ input[type=checkbox],input[type=radio] { min-width:14px; min-height:14px; }
                 liveB.textContent = on ? "LIVE ENABLED (Real Money)" : "PAPER / Real money OFF";
                 liveB.className = "status-badge " + (on ? "badge-bull" : "badge-neutral");
             }
-            if (d.trend_checklist_ui || d.trend_checklist) renderProto1hrTrendChecklist(d.trend_checklist_ui || d.trend_checklist);
+            if (d.trend_checklist || d.trend_checklist_ui) renderProto1hrTrendChecklist(d.trend_checklist || d.trend_checklist_ui);
+        }
+
+        const PROTO1HR_GATE_PILLS = [
+            ["1_ema_direction", "G1: 1H 4/8 EMA", true],
+            ["2_closed_45deg_slope", "G2: 45° ATR Slope", true],
+            ["3_swing_structure", "G3: 1H Structure", true],
+            ["4_wick_sr_clearance", "G4: Wick S&R ≥40p", true],
+            ["5_first_touch_leg_lock", "G5: 1st Touch Leg", true],
+            ["6_session_cutoff", "G6: <14:30 IST", true],
+        ];
+        const PROTO1HR_FILTER_PILLS = [
+            ["7_adx_strength", "F7: ADX(14) ≥22"],
+            ["8_vwap_cpr_anchors", "F8: VWAP/CPR"],
+            ["9_impulse_candle_quality", "F9: Impulse ≥60%"],
+            ["10_15m_upper_bb_guard", "F10: 15m UBB"],
+            ["11_oi_pcr_8600_bridge", "F11: OI/PCR & 8600"],
+        ];
+
+        function proto1hrChecklistPill(label, ok, tier1) {
+            let bg, fg, border;
+            if (tier1) {
+                if (ok) { bg = "rgba(34,197,94,0.22)"; fg = "#86efac"; border = "rgba(34,197,94,0.55)"; }
+                else { bg = "rgba(239,68,68,0.18)"; fg = "#fca5a5"; border = "rgba(239,68,68,0.5)"; }
+            } else {
+                if (ok) { bg = "rgba(34,197,94,0.18)"; fg = "#86efac"; border = "rgba(34,197,94,0.45)"; }
+                else { bg = "rgba(245,158,11,0.12)"; fg = "#fcd34d"; border = "rgba(245,158,11,0.4)"; }
+            }
+            return '<span title="' + d86Esc(label) + '" style="display:inline-block;padding:2px 6px;border-radius:999px;font-size:9px;font-weight:700;white-space:nowrap;background:'
+                + bg + ';color:' + fg + ';border:1px solid ' + border + ';">' + d86Esc(label) + '</span>';
         }
 
         function renderProto1hrTrendChecklist(tc) {
             if (!tc || typeof tc !== "object") return;
+            const t1p = tc.tier1_pass != null ? tc.tier1_pass : (tc.tier1_line || "").replace(/[^\d]/g, "");
+            const t2s = tc.tier2_score != null ? tc.tier2_score : null;
+            const t2min = tc.tier2_min_pass != null ? tc.tier2_min_pass : 3;
+            const t2tot = tc.tier2_total != null ? tc.tier2_total : 5;
+            const sl = tc.sl_pts != null ? tc.sl_pts : 100;
+            const tgt = tc.target_pts != null ? tc.target_pts : 40;
+            const lock = tc.profit_lock_pts != null ? tc.profit_lock_pts : 40;
+            const ema8 = tc.entry_ema8_level != null ? Number(tc.entry_ema8_level).toFixed(1) : "—";
+            const wR = tc.nearest_resistance != null ? Number(tc.nearest_resistance).toFixed(1) : "—";
+            const wS = tc.nearest_support != null ? Number(tc.nearest_support).toFixed(1) : "—";
+            const t1n = tc.tier1_total != null ? tc.tier1_total : 6;
+            const t1disp = tc.tier1_pass != null ? tc.tier1_pass : "—";
+            const t2disp = t2s != null ? t2s : "—";
             const sum = document.getElementById("proto1hrChecklistSummary");
             if (sum) {
-                sum.textContent = `${tc.tier1_line || "Tier 1: —"} · ${tc.tier2_line || "Tier 2: —"} · 8 EMA ${tc.entry_ema8_level ?? "—"} · Wick R ${tc.nearest_resistance ?? "—"} / S ${tc.nearest_support ?? "—"} · SL ${tc.sl_pts ?? "—"} · Tgt ${tc.target_pts ?? "—"}`;
+                sum.innerHTML = '<span style="color:#fbbf24;font-weight:800;">11-Point Trend Identifier</span>'
+                    + ' · Tier 1: <b>' + t1disp + '/' + t1n + '</b> (All 6 Req)'
+                    + ' · Tier 2: <b>' + t2disp + '/' + t2tot + '</b> (Need ' + t2min + ')'
+                    + ' · 1H 8 EMA: <b>' + ema8 + '</b>'
+                    + ' · Wick R: <b>' + wR + '</b> / S: <b>' + wS + '</b>'
+                    + ' · SL: <b>' + sl + '</b> · Tgt: <b>' + tgt + '</b> · Lock: <b>+' + lock + '</b>';
+            }
+            const gates = tc.tier1_gates || {};
+            const filters = tc.tier2_filters || {};
+            const t1el = document.getElementById("proto1hrChecklistTier1");
+            if (t1el) {
+                t1el.innerHTML = Object.keys(gates).length
+                    ? PROTO1HR_GATE_PILLS.map(([key, lbl]) => proto1hrChecklistPill(lbl, !!(gates[key] && gates[key].ok), true)).join("")
+                    : '<span style="color:#64748b;font-size:9px;">Tier 1 gates — awaiting poll…</span>';
+            }
+            const t2el = document.getElementById("proto1hrChecklistTier2");
+            if (t2el) {
+                t2el.innerHTML = Object.keys(filters).length
+                    ? PROTO1HR_FILTER_PILLS.map(([key, lbl]) => proto1hrChecklistPill(lbl, !!(filters[key] && filters[key].ok), false)).join("")
+                    : '<span style="color:#64748b;font-size:9px;">Tier 2 filters — awaiting poll…</span>';
             }
             const blk = document.getElementById("proto1hrChecklistBlocks");
             const reasons = tc.block_reasons || [];
-            if (blk) blk.textContent = reasons.length ? reasons.join(" · ") : (tc.allowed ? "All gates pass — entry permitted when touch fires." : "Waiting for checklist evaluation…");
+            const allowed = tc.allowed === true;
+            if (blk) {
+                if (allowed && !reasons.length) {
+                    blk.innerHTML = '<span style="color:#86efac;font-weight:800;">READY — All 11-Point Trend Gates Passed</span>';
+                    blk.style.borderColor = "rgba(34,197,94,0.45)";
+                } else if (reasons.length) {
+                    blk.innerHTML = '<span style="color:#f87171;font-weight:700;">BLOCKED</span> · ' + reasons.map(r => d86Esc(String(r))).join(" · ");
+                    blk.style.borderColor = "rgba(239,68,68,0.35)";
+                } else {
+                    blk.textContent = "Waiting for checklist evaluation…";
+                    blk.style.borderColor = "rgba(71,85,105,0.45)";
+                }
+            }
         }
 
         async function saveProto1hrRiskSettings() {
@@ -5584,6 +5659,9 @@ input[type=checkbox],input[type=radio] { min-width:14px; min-height:14px; }
                     pcrEl.className = `ribbon-val ${data.pcr.tag === 'BULLISH' ? 'up' : (data.pcr.tag === 'BEARISH' ? 'down' : '')}`;
                 }
 
+                if (data.ema8_prototype_1hr_checklist) {
+                    renderProto1hrTrendChecklist(data.ema8_prototype_1hr_checklist);
+                }
 
                 // 3B. 4-Core Strategy Scanner & Party-Switch Cockpit
                 if (data.scanner) {
@@ -5811,7 +5889,8 @@ input[type=checkbox],input[type=radio] { min-width:14px; min-height:14px; }
                             }
                             if (!proto1hrFilterUiLocked()) applyEma8Proto1hrFilterUI(ep1);
                             if (!realStopUiLocked("ema8_prototype_1hr")) applyRealDailyStopUI("ema8_prototype_1hr", ep1);
-                            if (ep1?.trend_checklist_ui || ep1?.trend_checklist) renderProto1hrTrendChecklist(ep1.trend_checklist_ui || ep1.trend_checklist);
+                            const tcFull = ep1?.trend_checklist || data.ema8_prototype_1hr_checklist || ep1?.trend_checklist_ui;
+                            if (tcFull) renderProto1hrTrendChecklist(tcFull);
                             const c2c = document.getElementById("proto1hrC2cBanner");
                             const rl = document.getElementById("proto1hrRiskLine");
                             if (rl && ep1.risk_status_line) rl.textContent = ep1.risk_status_line;
