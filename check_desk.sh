@@ -23,18 +23,21 @@ st_s, body_s = fetch(8510, "/api/scanner")
 if st_t == 200:
     t = json.loads(body_t)
     s = json.loads(body_s) if st_s == 200 else {}
-    armed = t.get("live_armed", t.get("desk_live_armed", s.get("live_armed")))
-    spot = t.get("spot") or t.get("nifty_spot") or s.get("spot")
-    age = t.get("spot_age_s", t.get("spot_age", s.get("spot_age_s")))
-    tok = t.get("token_status") or t.get("dhan_token_status") or ("OK" if spot else "CHECK TOKEN")
-    board = t.get("desk8600_board") or s.get("desk8600_board") or t.get("selected_settings", {}).get("desk8600_board") or {}
-    strats = [k for k in ("ema8_prototype", "ema8_prototype_1hr", "flagship", "reversal")
-              if (s.get(k, {}) or t.get("selected_settings", {}).get(k, {})).get("enabled")]
+    armed = next((v for v in (
+        t.get("live_armed"), t.get("desk_live_armed"), t.get("real_money_armed"),
+        s.get("live_armed"), s.get("desk_live_armed"), s.get("real_money_armed"),
+        t.get("selected_settings", {}).get("live_armed")
+    ) if v is not None), False)
+    spot_obj = t.get("spot") or s.get("spot") or {}
+    price = spot_obj.get("price") if isinstance(spot_obj, dict) else spot_obj
+    st_lbl = spot_obj.get("status", "OK") if isinstance(spot_obj, dict) else "OK"
+    ts_ist = spot_obj.get("time_ist", "") if isinstance(spot_obj, dict) else ""
+    board = t.get("desk8600_board") or s.get("desk8600_board") or {}
+    srcs = board.get("sources", [])
+    live_srcs = sum(1 for x in srcs if x.get("feed_state") not in (None, "WAITING_FOR_SYNC"))
     print(f"  Desk Live Armed     : {armed}")
-    print(f"  NIFTY Spot / Age    : {spot} (age: {age}s)")
-    print(f"  Dhan Token Status   : {tok}")
-    print(f"  Active Strategies   : {', '.join(strats) if strats else 'check UI'}")
-    print(f"  8600 Board Bridge   : {json.dumps(board) if board else 'idle / awaiting 8600 ticks'}")
+    print(f"  NIFTY Spot          : {price} ({st_lbl} {ts_ist})".strip())
+    print(f"  8600 Signal Bridge  : enabled={board.get('enabled')} | as_of={board.get('as_of')} | synced_sources={live_srcs}/{len(srcs)} | filters_on={board.get('filters_on', 0)} | apply_to={board.get('apply_to', [])}")
 else:
     print("  8510 /api/telemetry : unreachable (start with ./restart_8510.sh)")
 
@@ -43,9 +46,5 @@ for logf in ("data/logs/desk_8510.log", "data/logs/desk_8600.log"):
     if os.path.exists(logf):
         lines = subprocess.check_output(["tail", "-n", "120", logf], text=True).splitlines()
         hits = [l for l in lines if any(k in l.lower() for k in ("8600", "board", "signal", "ingest", "webhook", "live_cross"))]
-        print(f"  {logf}: {len(hits)} signal/cross events in last 120 lines")
-        if hits:
-            print(f"    latest -> {hits[-1][:115]}")
-    else:
-        print(f"  {logf}: log file not created yet")
+        print(f"  {logf}: {len(hits)} signal/cross events in last 120 lines" + (f" | latest -> {hits[-1][:95]}" if hits else ""))
 PYEOF
