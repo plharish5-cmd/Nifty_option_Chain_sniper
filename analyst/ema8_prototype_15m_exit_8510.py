@@ -99,6 +99,7 @@ def proto15m_exit_tick(
     tsl_source: str,
     bar: Optional[Dict[str, Any]],
     apply_bar: bool,
+    enable_candle_trail: bool = True,
 ) -> Proto15mExitTick:
     out = Proto15mExitTick(
         profit_40_locked=bool(profit_40_locked),
@@ -140,7 +141,7 @@ def proto15m_exit_tick(
         return out
 
     new_tsl, new_src = out.tsl_spot, out.tsl_source
-    if apply_bar and bar is not None:
+    if enable_candle_trail and apply_bar and bar is not None:
         new_tsl, src = _ratchet_tsl_from_bar(
             is_long=is_long,
             spot_entry=spot_entry,
@@ -154,7 +155,7 @@ def proto15m_exit_tick(
         if bar.get("ts") is not None:
             out.tsl_bar_ts = int(bar["ts"])
 
-    if out.tsl_spot is not None:
+    if enable_candle_trail and out.tsl_spot is not None:
         if is_long and spot_idx <= float(out.tsl_spot):
             out.should_close = True
             out.exit_reason = "GREEN_LOW_TSL_HIT"

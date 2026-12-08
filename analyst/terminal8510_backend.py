@@ -3300,6 +3300,12 @@ class QuantTerminalBackend:
             "signal_cooldown_5m_min": 5.0,
             "entry_timeframe": "15m",
         })
+        try:
+            from analyst.ema8_prototype_cfg_overlay_8510 import merge_ema8_prototype_desk_defaults
+
+            merge_ema8_prototype_desk_defaults(self.scanner_cfg)
+        except Exception:
+            pass
         self.scanner_enabled: bool = bool(self.scanner_cfg.get("enabled", True))
         self.algo_allowlist_cfg: Dict[str, Any] = dict(self.cfg.get("algo_execution_allowlist") or {})
         self._ensure_ema8_prototype_allowlist_ids()
@@ -3312,6 +3318,7 @@ class QuantTerminalBackend:
         self._ema_live_cross_cache: Dict[str, Any] = {"ok": False}
         self._ema_live_cross_worker_started: bool = False
         self._spot_keepalive_worker_started: bool = False
+        self._option_warmth_worker_started: bool = False
         self._scanner_heavy_lock = asyncio.Lock()
         self._position_close_locks: Dict[str, asyncio.Lock] = {}
         self.exit_failure_banner: Optional[Dict[str, Any]] = None
@@ -3795,6 +3802,9 @@ class QuantTerminalBackend:
                     ("tsl_spot", "REAL"),
                     ("tsl_source", "TEXT DEFAULT ''"),
                     ("tsl_bar_ts", "INTEGER DEFAULT 0"),
+                    ("locked_security_id", "TEXT"),
+                    ("locked_strike", "REAL"),
+                    ("locked_trading_symbol", "TEXT"),
                     ("placed_by", "TEXT DEFAULT 'AUTO ALGO 🤖'"),
                     ("source", "TEXT DEFAULT 'AUTO ALGO 🤖'"),
                     ("strategy_setup", "TEXT DEFAULT 'Manual — No Strategy'"),
@@ -5562,17 +5572,45 @@ class QuantTerminalBackend:
         refresh = float(self.scanner_cfg.get("spot_keepalive_refresh_seconds", 1.0) or 1.0)
         refresh = max(0.8, min(refresh, 5.0))
         log.info("Spot keep-alive worker started (%.1fs refresh)", refresh)
+        sleep_s = refresh
         while True:
             try:
                 is_open, _ = self.is_nse_market_open()
                 if is_open:
                     from analyst.dhan_spot_rest_fallback_8510 import keepalive_nifty_spot
+                    from analyst.spot_boundary_8510 import in_15m_bar_boundary_window
+
                     await keepalive_nifty_spot(self, market_open=True)
+                    sleep_s = 0.45 if in_15m_bar_boundary_window() else refresh
+                else:
+                    sleep_s = refresh
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
                 log.debug("Spot keep-alive worker: %s", exc)
-            await asyncio.sleep(refresh)
+                sleep_s = refresh
+            await asyncio.sleep(sleep_s)
+
+    async def start_option_warmth_worker(self) -> None:
+        """Batched LTP + WS prep for ATM ±200 strikes and locked open positions."""
+        if getattr(self, "_option_warmth_worker_started", False):
+            return
+        self._option_warmth_worker_started = True
+        interval = float(self.scanner_cfg.get("option_warmth_seconds", 25.0) or 25.0)
+        interval = max(12.0, min(interval, 60.0))
+        log.info("Option warmth worker started (%.0fs)", interval)
+        while True:
+            try:
+                is_open, _ = self.is_nse_market_open()
+                if is_open:
+                    from analyst.option_warmth_8510 import refresh_warm_option_ltps
+
+                    await refresh_warm_option_ltps(self)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                log.debug("Option warmth worker: %s", exc)
+            await asyncio.sleep(interval)
 
     async def _sleep_tracking_spot(self, key: str, seconds: float) -> None:
         """Wait for the next tick while recording the high and low of spot.
@@ -6038,14 +6076,37 @@ class QuantTerminalBackend:
         candidate_spot = self.broker._ltp_cache.get("13", 0.0) or candle_spot
         candidate_sids = []
         if candidate_spot > 0:
-            c_atm = float(round(candidate_spot / 100.0) * 100)
-            for c_strk, c_opt in [(c_atm - 100.0, "CE"), (c_atm, "CE"), (c_atm + 100.0, "PE"), (c_atm, "PE")]:
-                res_c = self.inst_mgr.resolve_option(nearest_expiry, c_strk, c_opt)
-                if res_c and res_c.get("security_id"):
-                    try:
-                        candidate_sids.append(int(res_c["security_id"]))
-                    except Exception:
-                        pass
+            try:
+                from analyst.option_warmth_8510 import collect_warm_security_ids
+
+                warm_sids, _ = collect_warm_security_ids(self.inst_mgr, float(candidate_spot))
+                candidate_sids.extend(warm_sids)
+            except Exception:
+                c_atm = float(round(candidate_spot / 100.0) * 100)
+                for c_strk, c_opt in [(c_atm - 100.0, "CE"), (c_atm, "CE"), (c_atm + 100.0, "PE"), (c_atm, "PE")]:
+                    res_c = self.inst_mgr.resolve_option(nearest_expiry, c_strk, c_opt)
+                    if res_c and res_c.get("security_id"):
+                        try:
+                            candidate_sids.append(int(res_c["security_id"]))
+                        except Exception:
+                            pass
+        try:
+            from analyst.position_contract_lock_8510 import position_locked_security_id
+
+            for _p in self.get_active_positions():
+                ls = position_locked_security_id(_p)
+                if ls.isdigit() and int(ls) not in candidate_sids:
+                    candidate_sids.append(int(ls))
+        except Exception:
+            pass
+        # De-dupe while preserving order
+        seen_sid = set()
+        deduped = []
+        for x in candidate_sids:
+            if x not in seen_sid:
+                seen_sid.add(x)
+                deduped.append(x)
+        candidate_sids = deduped[:120]
 
         # 2. Live Quote Fetch via Dhan /marketfeed/ltp
         live_quotes = {}
@@ -7147,6 +7208,7 @@ class QuantTerminalBackend:
             "reentry_same_side": bool(c.get("reentry_same_side", True)),
             "reentry_after_stop_loss": bool(c.get("reentry_after_stop_loss", False)),
             "arm_mode": normalize_arm_mode(c),
+            "trailing_mode": str((c.get("trailing_mode") or "ema_candle_trail")),
             "touch_tol_pts": float(c.get("touch_tol_pts", 3.0)),
             "touch_tol_slow_pts": float(c.get("touch_tol_slow_pts", 0.0)),
             "oi_filters": dict(c.get("oi_filters") or {}),
@@ -7175,6 +7237,7 @@ class QuantTerminalBackend:
             "reentry_same_side",
             "reentry_after_stop_loss",
             "arm_mode",
+            "trailing_mode",
             "touch_tol_pts",
             "touch_tol_slow_pts",
             "oi_filters",
@@ -7207,6 +7270,10 @@ class QuantTerminalBackend:
                 from analyst.ema8_prototype_8510 import normalize_arm_mode
 
                 block[k] = normalize_arm_mode({"arm_mode": v})
+            elif k == "trailing_mode":
+                from analyst.ema8_prototype_cfg_overlay_8510 import normalize_trailing_mode
+
+                block[k] = normalize_trailing_mode({"trailing_mode": v})
             elif k == "oi_filters" and isinstance(v, dict):
                 cur_oi = block.get("oi_filters") if isinstance(block.get("oi_filters"), dict) else {}
                 merged = dict(cur_oi)
@@ -9080,6 +9147,8 @@ class QuantTerminalBackend:
             now_dt = datetime.now(IST)
             resume: List[Tuple[Dict[str, Any], str, Optional[float]]] = []
             resume_partial: List[Tuple[Dict[str, Any], str, Optional[float], int]] = []
+            from analyst.position_contract_lock_8510 import ltp_for_locked_position, position_locked_security_id
+
             for r in rows:
                 p = dict(r)
                 pos_status = str(p.get("status", "OPEN")).upper()
@@ -9094,7 +9163,7 @@ class QuantTerminalBackend:
                         p["entry_time"] = format_desk_timestamp_ist(p["entry_time"])
                     positions.append(p)
                     continue
-                sid = str(p.get("security_id"))
+                sid = position_locked_security_id(p) or str(p.get("security_id") or "")
                 entry = float(p.get("entry_price") or 0.0)
                 qty = int(p.get("qty") or 0)
                 if qty<=0:
@@ -9107,9 +9176,11 @@ class QuantTerminalBackend:
                 target = float(p.get("target_price") or (entry + 24.0))
                 sl = float(p.get("sl_price") or (entry - 24.0))
 
-                # Live quote update
-                ltp = live_quotes.get(sid, float(p.get("current_ltp") or entry))
+                ltp, ltp_src = ltp_for_locked_position(p, live_quotes, fallback_entry=entry)
                 p["current_ltp"] = ltp
+                p["ltp_source"] = ltp_src
+                if sid:
+                    p["security_id"] = sid
 
                 # Super Trail state fields
                 highest_ltp = float(p.get("highest_ltp") or entry)
@@ -9259,6 +9330,9 @@ class QuantTerminalBackend:
                             if bts > 0 and bts != prev_bts and (locked or float(p.get("spot_mfe_pts") or 0) >= 40):
                                 apply_bar = True
                                 use_bar = bar15
+                        from analyst.ema8_prototype_cfg_overlay_8510 import candle_trail_enabled
+
+                        trail_on = candle_trail_enabled(self.scanner_cfg)
                         tick15 = proto15m_exit_tick(
                             is_long=is_long_spot,
                             entry=entry,
@@ -9274,7 +9348,8 @@ class QuantTerminalBackend:
                             tsl_spot=float(p["tsl_spot"]) if p.get("tsl_spot") not in (None, "") else None,
                             tsl_source=str(p.get("tsl_source") or ""),
                             bar=use_bar,
-                            apply_bar=apply_bar,
+                            apply_bar=apply_bar and trail_on,
+                            enable_candle_trail=trail_on,
                         )
                         if (
                             tick15.profit_40_locked
@@ -9297,7 +9372,8 @@ class QuantTerminalBackend:
                                 tsl_spot=tick15.tsl_spot,
                                 tsl_source=tick15.tsl_source,
                                 bar=bar15,
-                                apply_bar=True,
+                                apply_bar=trail_on,
+                                enable_candle_trail=trail_on,
                             )
                         if tick15.tsl_bar_ts and pid:
                             self._proto15m_tsl_bar_ts[pid] = int(tick15.tsl_bar_ts)
@@ -9787,8 +9863,13 @@ class QuantTerminalBackend:
 
             row = dict(cur_row)
             is_live = self._position_live_filled(row) and self.broker.is_configured()
-            sec_id = str(cur_row["security_id"] or pos.get("security_id") or "")
-            symbol = str(cur_row["symbol"] or pos.get("symbol") or "")
+            try:
+                from analyst.position_contract_lock_8510 import position_locked_security_id
+
+                sec_id = position_locked_security_id(dict(cur_row)) or str(cur_row["security_id"] or pos.get("security_id") or "")
+            except Exception:
+                sec_id = str(cur_row["security_id"] or pos.get("security_id") or "")
+            symbol = str(cur_row.get("locked_trading_symbol") or cur_row["symbol"] or pos.get("symbol") or "")
             entry = float(cur_row["entry_price"] or pos.get("entry_price") or 0.0)
             full_qty = int(cur_row["remaining_qty"] or cur_row["qty"] or pos.get("qty") or 0)
             qty = full_qty
@@ -11003,6 +11084,27 @@ class QuantTerminalBackend:
                     log.debug("Option REST LTP fallback skipped (%s)", type(exc).__name__)
             if not isinstance(premium, (int, float)) or not math.isfinite(premium) or premium <= 0:
                 return {'ok':False,'status':'REJECTED','error':'Real positive Dhan option quote required'}
+            if str(side).upper() == "BUY":
+                try:
+                    from analyst.position_contract_lock_8510 import option_premium_sanity_guard
+
+                    ok_prem, prem_why = option_premium_sanity_guard(
+                        premium=float(premium),
+                        contract=contract,
+                        spot=float(current_spot),
+                        inst_mgr=self.inst_mgr,
+                    )
+                    if not ok_prem:
+                        log.warning("[ENTRY BLOCKED] %s — %s", contract.get("symbol"), prem_why)
+                        return {
+                            "ok": False,
+                            "status": "REJECTED",
+                            "error": prem_why,
+                            "rejection_reason": prem_why,
+                            "entry_guard": True,
+                        }
+                except Exception as exc:
+                    log.debug("Premium sanity guard skipped: %s", exc)
             is_proto1hr_order = sid_check.startswith("EMA8_PROTOTYPE_1HR")
             if is_proto1hr_order:
                 from analyst.ema8_prototype_1hr_exit_8510 import proto1hr_lot_multiplier
@@ -11395,6 +11497,21 @@ class QuantTerminalBackend:
                             pos_id,
                         ),
                     )
+                    try:
+                        from analyst.position_contract_lock_8510 import contract_lock_fields
+
+                        lock = contract_lock_fields(contract, str(sec_id), str(symbol))
+                        cur.execute(
+                            "UPDATE positions SET locked_security_id=?, locked_strike=?, locked_trading_symbol=? WHERE position_id=?",
+                            (
+                                lock.get("locked_security_id"),
+                                lock.get("locked_strike"),
+                                lock.get("locked_trading_symbol"),
+                                pos_id,
+                            ),
+                        )
+                    except Exception as exc:
+                        log.debug("contract lock persist: %s", exc)
 
                     # Deduct paper margin
                     req_margin = paper_fill_price * qty

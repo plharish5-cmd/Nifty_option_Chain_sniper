@@ -2538,8 +2538,12 @@ input[type=checkbox],input[type=radio] { min-width:14px; min-height:14px; }
                             </div>
                             <div class="filter-group">
                                 <span class="filter-group-title">Arm mode</span>
-                                <label><input type="radio" name="protoArmMode" id="protoArmCross" value="cross_only" checked> Cross only</label>
-                                <label><input type="radio" name="protoArmMode" id="protoArmAny" value="any_close"> Any close</label>
+                                <label><input type="radio" name="protoArmMode" id="protoArmCross" value="cross_only"> Cross only</label>
+                                <label><input type="radio" name="protoArmMode" id="protoArmAny" value="any_close" checked> Any close</label>
+                                <span style="color:#475569;">|</span>
+                                <span style="font-weight:700;color:#a78bfa;">Trail</span>
+                                <label><input type="radio" name="protoTrailMode" id="protoTrailFixed" value="fixed_40"> Fixed 40 pts</label>
+                                <label><input type="radio" name="protoTrailMode" id="protoTrailEma" value="ema_candle_trail" checked> 8 EMA / Candle trail</label>
                             </div>
                             <div class="lane-ctrl-bar" style="margin-top:6px;">
                                 <span style="font-weight:700; color:#38bdf8;">OI 3m</span>
@@ -6976,11 +6980,18 @@ input[type=checkbox],input[type=radio] { min-width:14px; min-height:14px; }
             setRadio('reentry_same_side', 'protoReProfitOn', 'protoReProfitOff', v => v !== false);
             setRadio('reentry_after_stop_loss', 'protoReSlOn', 'protoReSlOff', v => !!v);
             {
-                const am = String(cfg.arm_mode || 'cross_only').toLowerCase();
+                const am = String(cfg.arm_mode || 'any_close').toLowerCase();
                 const cross = document.getElementById('protoArmCross');
                 const any = document.getElementById('protoArmAny');
                 if (cross) cross.checked = am !== 'any_close';
                 if (any) any.checked = am === 'any_close';
+            }
+            if ("trailing_mode" in cfg) {
+                const tm = String(cfg.trailing_mode || "ema_candle_trail").toLowerCase();
+                const fx = document.getElementById("protoTrailFixed");
+                const em = document.getElementById("protoTrailEma");
+                if (fx) fx.checked = tm === "fixed_40" || tm === "fixed";
+                if (em) em.checked = !fx?.checked;
             }
             if ("live_trade_enabled" in cfg) {
                 const plt = document.getElementById("protoLiveTrade");
@@ -7297,6 +7308,7 @@ input[type=checkbox],input[type=radio] { min-width:14px; min-height:14px; }
                     reentry_same_side: document.getElementById('protoReProfitOn')?.checked === true,
                     reentry_after_stop_loss: document.getElementById('protoReSlOn')?.checked === true,
                     arm_mode: document.getElementById('protoArmAny')?.checked === true ? 'any_close' : 'cross_only',
+                    trailing_mode: document.getElementById('protoTrailFixed')?.checked ? 'fixed_40' : 'ema_candle_trail',
                     oi_filters: {
                         mode: document.getElementById('protoOiModeBlock')?.checked ? 'block' : 'log_only',
                         rule: document.getElementById('protoOiRule')?.value || 'all_agree',
@@ -7313,7 +7325,7 @@ input[type=checkbox],input[type=radio] { min-width:14px; min-height:14px; }
                 saveEma8PrototypeFilters(payload).catch(() => {});
             };
             const protoOiIds = new Set(['protoOiModeLog', 'protoOiModeBlock', 'protoOiRule', 'protoOiNeutralBlock']);
-            ['protoEnabledOn', 'protoEnabledOff', 'protoExecLive', 'protoExecPaper', 'protoLiveTrade', 'protoRibbonOff', 'protoRibbonOn', 'protoEmaSepOff', 'protoEmaSepOn', 'protoStOff', 'protoStOn', 'protoAwayOff', 'protoAwayOn', 'protoSlowOff', 'protoSlowOn', 'protoReProfitOn', 'protoReProfitOff', 'protoReSlOff', 'protoReSlOn', 'protoArmCross', 'protoArmAny', 'protoOiModeLog', 'protoOiModeBlock', 'protoOiRule', 'protoOiNeutralBlock'].forEach(id => {
+            ['protoEnabledOn', 'protoEnabledOff', 'protoExecLive', 'protoExecPaper', 'protoLiveTrade', 'protoRibbonOff', 'protoRibbonOn', 'protoEmaSepOff', 'protoEmaSepOn', 'protoStOff', 'protoStOn', 'protoAwayOff', 'protoAwayOn', 'protoSlowOff', 'protoSlowOn', 'protoReProfitOn', 'protoReProfitOff', 'protoReSlOff', 'protoReSlOn', 'protoArmCross', 'protoArmAny', 'protoTrailFixed', 'protoTrailEma', 'protoOiModeLog', 'protoOiModeBlock', 'protoOiRule', 'protoOiNeutralBlock'].forEach(id => {
                 const el = document.getElementById(id);
                 if (el) el.addEventListener('change', () => {
                     if (id === 'protoLiveTrade') el.dataset.userTouched = '1';

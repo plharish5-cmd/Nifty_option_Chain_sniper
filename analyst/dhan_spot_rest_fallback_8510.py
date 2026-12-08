@@ -216,13 +216,15 @@ def _apply_spot_to_backend(backend: Any, spot: float) -> None:
 
 async def keepalive_nifty_spot(backend: Any, *, market_open: bool) -> bool:
     """Proactive background spot refresh: when the WebSocket spot is older than
-    SPOT_KEEPALIVE_AGE_SEC, pull a fresh REST LTP (throttled, single-flight) so spot
-    never reaches the 5s entry-block threshold. Called from the background worker."""
+    SPOT_KEEPALIVE_AGE_SEC (or 1.0s in 15m bar-boundary window), pull REST LTP."""
     global _keepalive_rest_inflight
     if not market_open:
         return False
+    from analyst.spot_boundary_8510 import spot_keepalive_max_age_sec
+
+    max_age = spot_keepalive_max_age_sec()
     blob = (getattr(backend, "cached_telemetry", None) or {}).get("spot")
-    stale, _age = spot_quote_stale(blob if isinstance(blob, dict) else {}, max_age_sec=SPOT_KEEPALIVE_AGE_SEC)
+    stale, _age = spot_quote_stale(blob if isinstance(blob, dict) else {}, max_age_sec=max_age)
     if not stale and not (isinstance(blob, dict) and blob.get("is_stale") is True):
         return False
     if _keepalive_rest_inflight:

@@ -172,13 +172,14 @@ async def startup_event():
     app.state.telemetry_refresh_task = asyncio.create_task(backend.start_telemetry_refresh_worker())
     app.state.ema_live_cross_task = asyncio.create_task(backend.start_ema_live_cross_worker())
     app.state.spot_keepalive_task = asyncio.create_task(backend.start_spot_keepalive_worker())
+    app.state.option_warmth_task = asyncio.create_task(backend.start_option_warmth_worker())
     app.state.ema8_proto_task = asyncio.create_task(backend.start_ema8_prototype_intrabar_worker())
     app.state.ema8_proto1hr_task = asyncio.create_task(backend.start_ema8_prototype_1hr_intrabar_worker())
     app.state.mj_dynamic_task = asyncio.create_task(backend.start_mj_dynamic_intrabar_worker())
     backend.scanner_task = asyncio.create_task(backend.start_strategy_scanner_loop())
     log.info("✔ 4-Strategy Live Scanner daemon launched.")
     log.info(
-        "✔ Server-side continuity: telemetry, spot keepalive, EMA workers, 8600 bridge poll, "
+        "✔ Server-side continuity: telemetry, spot keepalive, option warmth, EMA workers, 8600 bridge poll, "
         "Dhan OI, and strategy scanner run without any browser tab."
     )
 
