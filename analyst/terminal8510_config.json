@@ -6,12 +6,13 @@
   "dhan": {
     "client_id": "1112377935",
     "environment": "LIVE",
-    "whitelisted_ip": "49.205.39.195",
+    "whitelisted_ip": "",
     "DHAN_CLIENT_ID": "1112377935",
-    "TOKEN_EXPIRY_UTC": "2026-11-12T23:52:23Z",
-    "token_expiry_utc": "2026-11-12T23:52:23Z",
-    "DHAN_ACCESS_TOKEN": "eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzUxMiJ9.eyJ1c2VyUmVnaW9uIjoiUjEiLCJpc3MiOiJkaGFuIiwicGFydG5lcklkIjoiIiwiZXhwIjoxNzk0NTI3NTQzLCJpYXQiOjE3OTQ0NDExNDMsInRva2VuQ29uc3VtZXJUeXBlIjoiU0VMRiIsIndlYmhvb2tVcmwiOiIiLCJkaGFuQ2xpZW50SWQiOiIxMTEyMzc3OTM1In0.6ewY10Z5hNjAUSuWah-0mNGBMfdz49c0fzajVu7Hu4LJBgRUilRAcRYa_iHFdZsKLTlCPftNFo6WglNzL0RshA",
-    "access_token": "eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzUxMiJ9.eyJ1c2VyUmVnaW9uIjoiUjEiLCJpc3MiOiJkaGFuIiwicGFydG5lcklkIjoiIiwiZXhwIjoxNzk0NTI3NTQzLCJpYXQiOjE3OTQ0NDExNDMsInRva2VuQ29uc3VtZXJUeXBlIjoiU0VMRiIsIndlYmhvb2tVcmwiOiIiLCJkaGFuQ2xpZW50SWQiOiIxMTEyMzc3OTM1In0.6ewY10Z5hNjAUSuWah-0mNGBMfdz49c0fzajVu7Hu4LJBgRUilRAcRYa_iHFdZsKLTlCPftNFo6WglNzL0RshA"
+    "TOKEN_EXPIRY_UTC": "2026-12-08T15:50:33Z",
+    "token_expiry_utc": "2026-12-08T15:50:33Z",
+    "DHAN_ACCESS_TOKEN": "eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzUxMiJ9.eyJ1c2VyUmVnaW9uIjoiUjEiLCJpc3MiOiJkaGFuIiwicGFydG5lcklkIjoiIiwiZXhwIjoxNzk2NzQ1MDMzLCJpYXQiOjE3OTY2NTg2MzMsInRva2VuQ29uc3VtZXJUeXBlIjoiU0VMRiIsIndlYmhvb2tVcmwiOiIiLCJkaGFuQ2xpZW50SWQiOiIxMTEyMzc3OTM1In0.VyH5xHvYM1P8neAFTpfIQNsEgd8nJ8XhpEzwCrQ6EyLINAnzylpptpUEXPJ3YJQgX0kfyVuHH8QF_coAdQr8dg",
+    "access_token": "eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzUxMiJ9.eyJ1c2VyUmVnaW9uIjoiUjEiLCJpc3MiOiJkaGFuIiwicGFydG5lcklkIjoiIiwiZXhwIjoxNzk2NzQ1MDMzLCJpYXQiOjE3OTY2NTg2MzMsInRva2VuQ29uc3VtZXJUeXBlIjoiU0VMRiIsIndlYmhvb2tVcmwiOiIiLCJkaGFuQ2xpZW50SWQiOiIxMTEyMzc3OTM1In0.VyH5xHvYM1P8neAFTpfIQNsEgd8nJ8XhpEzwCrQ6EyLINAnzylpptpUEXPJ3YJQgX0kfyVuHH8QF_coAdQr8dg",
+    "ip_whitelist_enabled": true
   },
   "scrip_master_url": "https://images.dhan.co/api-data/api-scrip-master.csv",
   "instrument_master_path": "data/terminal8500/instrument_master.csv",
@@ -82,15 +83,16 @@
       "reversal_target_pts": 20.0,
       "reversal_sl_pts": 20.0,
       "reversal_wait_bars_after_cross": 2,
-      "reversal_touch_window_bars": 2
+      "reversal_touch_window_bars": 2,
+      "dynamic_refresh_seconds": 3.0
     },
     "ema8_prototype": {
       "enabled": true,
-      "execution_mode": "PAPER_ONLY",
+      "execution_mode": "LIVE_ALLOWED",
       "touch_tol_pts": 3.0,
       "target_pts": 40.0,
       "sl_pts": 40.0,
-      "e8_refresh_seconds": 30.0,
+      "e8_refresh_seconds": 3.0,
       "min_option_premium_inr": 200.0,
       "ribbon_filter_enabled": false,
       "ribbon_max_pts": 3.0,
@@ -100,9 +102,25 @@
       "supertrend_factor": 1.0,
       "arm_until_opposite_close": true,
       "_note": "Standalone 8 EMA Prototype \u2014 not Stage 2/3/FLAGSHIP. Dynamic 8 EMA every 30s; optional ribbon, EMA separation, SuperTrend(5,1).",
-      "retouch_requires_away": true,
+      "retouch_requires_away": false,
       "touch_tol_slow_pts": 0.0,
-      "slow_market_exact_line": true
+      "slow_market_exact_line": false,
+      "live_trade_enabled": true,
+      "reentry_same_side": true,
+      "reentry_after_stop_loss": true,
+      "oi_filters": {
+        "mode": "log_only",
+        "rule": "any_agrees",
+        "neutral_blocks": false,
+        "switches": {
+          "writer_flow": false,
+          "price_oi": false,
+          "total_oi": true,
+          "fresh_oi": true,
+          "volume_oi": true
+        }
+      },
+      "arm_mode": "cross_only"
     },
     "desk8600_board": {
       "sources": {},
@@ -114,6 +132,46 @@
     "desk8600_ticket_lane": {
       "enabled": true,
       "route": "LIVE_ALLOWED"
+    },
+    "reversal": {
+      "enabled": true,
+      "timeframe_mode": "15m",
+      "pre_arm_15m_from_5m": false,
+      "ema_separation_enabled": false,
+      "ema_separation_min_pts": 5.0,
+      "candle_trail_enabled": false,
+      "candle_trail_activate_pts": 20.0,
+      "execution_mode": "PAPER_ONLY",
+      "oi_filters": {
+        "enabled": true,
+        "log_only": false,
+        "mode": "block",
+        "rule": "any_agrees",
+        "neutral_blocks": false,
+        "all_agree": false,
+        "momentum_window": 10,
+        "momentum_sig_bull": 0.15,
+        "momentum_sig_bear": 0.3,
+        "require_price_confirm": false,
+        "switches": {
+          "writer_flow": false,
+          "total_oi": true,
+          "fresh_oi": false,
+          "price_oi": false,
+          "volume_oi": false
+        }
+      },
+      "live_trade_enabled": false
+    },
+    "ema8_prototype_1hr": {
+      "enabled": true,
+      "execution_mode": "LIVE_ALLOWED",
+      "live_trade_enabled": true,
+      "real_profit_stop_enabled": true,
+      "real_profit_stop_pts": 40,
+      "real_loss_stop_enabled": false,
+      "real_loss_stop_pts": 40,
+      "real_stop_reset_ts": ""
     }
   },
   "risk": {
@@ -424,6 +482,6 @@
     "max_payload_bytes": 4000000
   },
   "algo_strike_selection_evidence": "Harish explicitly requested LONG_CE_ITM disabled on 2026-11-07; other strike selection entries unchanged.",
-  "TOKEN_EXPIRY_UTC": "2026-11-12T23:52:23Z",
-  "DHAN_ACCESS_TOKEN": "eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzUxMiJ9.eyJ1c2VyUmVnaW9uIjoiUjEiLCJpc3MiOiJkaGFuIiwicGFydG5lcklkIjoiIiwiZXhwIjoxNzk0NTI3NTQzLCJpYXQiOjE3OTQ0NDExNDMsInRva2VuQ29uc3VtZXJUeXBlIjoiU0VMRiIsIndlYmhvb2tVcmwiOiIiLCJkaGFuQ2xpZW50SWQiOiIxMTEyMzc3OTM1In0.6ewY10Z5hNjAUSuWah-0mNGBMfdz49c0fzajVu7Hu4LJBgRUilRAcRYa_iHFdZsKLTlCPftNFo6WglNzL0RshA"
+  "TOKEN_EXPIRY_UTC": "2026-12-08T15:50:33Z",
+  "DHAN_ACCESS_TOKEN": "eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzUxMiJ9.eyJ1c2VyUmVnaW9uIjoiUjEiLCJpc3MiOiJkaGFuIiwicGFydG5lcklkIjoiIiwiZXhwIjoxNzk2NzQ1MDMzLCJpYXQiOjE3OTY2NTg2MzMsInRva2VuQ29uc3VtZXJUeXBlIjoiU0VMRiIsIndlYmhvb2tVcmwiOiIiLCJkaGFuQ2xpZW50SWQiOiIxMTEyMzc3OTM1In0.VyH5xHvYM1P8neAFTpfIQNsEgd8nJ8XhpEzwCrQ6EyLINAnzylpptpUEXPJ3YJQgX0kfyVuHH8QF_coAdQr8dg"
 }
