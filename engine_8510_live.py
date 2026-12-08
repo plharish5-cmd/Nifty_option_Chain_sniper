@@ -19,6 +19,7 @@ Endpoints:
   - GET  /api/positions        : Real-time fluctuating Positions
   - GET  /api/replay/dates     : Available historical replay dates
   - POST /api/replay/run       : Run historical simulation replay
+  - POST /api/replay/ema8_prototype_spot : 15m EMA8 prototype NIFTY spot-only replay
   - GET  /api/dhan_oi/matrix : DhanOI PE-CE confluence snapshot
 """
 import asyncio
@@ -1435,6 +1436,25 @@ async def api_replay_run(req: Request):
         spot_replay=spot_replay,
     )
     return JSONResponse(content=res)
+
+
+@app.post("/api/replay/ema8_prototype_spot")
+async def api_replay_ema8_prototype_spot(req: Request):
+    """Spot-only 15m 8 EMA Prototype replay (sec_id=13); no option chain required."""
+    try:
+        body = await req.json()
+    except Exception:
+        body = {}
+    try:
+        from analyst.ema8_prototype_spot_replay_api_8510 import run_ema8_prototype_spot_replay_request
+
+        res = await asyncio.to_thread(run_ema8_prototype_spot_replay_request, body or {})
+        return JSONResponse(content=res)
+    except ValueError as exc:
+        return JSONResponse(content={"ok": False, "error": str(exc)}, status_code=400)
+    except Exception as exc:
+        log.exception("ema8_prototype_spot replay failed")
+        return JSONResponse(content={"ok": False, "error": str(exc)}, status_code=500)
 
 
 @app.post("/api/reconcile/homework")

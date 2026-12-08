@@ -3261,6 +3261,88 @@ input[type=checkbox],input[type=radio] { min-width:14px; min-height:14px; }
                 </div>
             </div>
 
+            <div class="card" style="margin-top:20px; border:1px solid rgba(52,211,153,0.45); background:linear-gradient(180deg, rgba(13,19,34,0.96), rgba(10,26,22,0.96));">
+                <h2>
+                    <span>15m 8 EMA Prototype — NIFTY Spot-Only Replay</span>
+                    <button type="button" class="emerald-btn" onclick="exportProtoSpotReplayCsv()">📥 Export CSV</button>
+                </h2>
+                <p style="color:var(--text-muted); font-size:12px; margin:4px 0 14px; line-height:1.5;">
+                    Deterministic replay on NIFTY 50 index spot (<code>sec_id=13</code>, Dhan <code>IDX_I</code>) — no option premiums. RTH 09:15–15:30 IST 1m candles · 15m 8 EMA Prototype only.
+                </p>
+                <div style="display:flex; flex-wrap:wrap; gap:12px; align-items:flex-end; margin-bottom:12px;">
+                    <div style="flex:1 1 280px;">
+                        <label style="font-size:11px; color:var(--text-muted); font-family:var(--font-mono);">Dates (comma-separated YYYY-MM-DD)</label>
+                        <input type="text" id="protoSpotReplayDates" value="2026-12-03,2026-12-04,2026-12-07,2026-12-08" style="display:block; margin-top:4px; width:100%; min-width:260px;">
+                        <div style="margin-top:6px; display:flex; flex-wrap:wrap; gap:6px;">
+                            <button type="button" class="secondary-btn" style="padding:4px 10px; font-size:11px;" onclick="presetProtoSpotReplayDates('single')">Single Date</button>
+                            <button type="button" class="secondary-btn" style="padding:4px 10px; font-size:11px;" onclick="presetProtoSpotReplayDates('dec0308')">Dec 03–08 (4 Days)</button>
+                        </div>
+                    </div>
+                    <div>
+                        <label style="font-size:11px; color:var(--text-muted); font-family:var(--font-mono);">Exit mode</label>
+                        <select id="protoSpotReplayMode" style="display:block; margin-top:4px; min-width:200px;">
+                            <option value="fixed_40" selected>Fixed 40/40</option>
+                            <option value="candle_trail">8 EMA / Candle Trail</option>
+                            <option value="both">Both (compare)</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label style="font-size:11px; color:var(--text-muted); font-family:var(--font-mono);">Data source</label>
+                        <select id="protoSpotReplaySource" style="display:block; margin-top:4px; min-width:200px;">
+                            <option value="local" selected>Local SQLite (sec_id=13)</option>
+                            <option value="auto">Auto (local + backfill)</option>
+                            <option value="dhan">Sync Dhan Intraday</option>
+                        </select>
+                    </div>
+                    <button type="button" class="cyan-btn" onclick="runProtoSpotReplay()">▶ Run 15m Spot Replay</button>
+                </div>
+                <div id="protoSpotReplayAudit" style="font-size:11px; font-family:var(--font-mono); color:#94a3b8; margin-bottom:12px; line-height:1.55;"></div>
+                <div class="metrics-grid" style="margin-bottom:14px;">
+                    <div class="metric-box">
+                        <label>Trades</label>
+                        <div class="metric-value" id="protoSpotKpiTrades">—</div>
+                    </div>
+                    <div class="metric-box">
+                        <label>W / L</label>
+                        <div class="metric-value" id="protoSpotKpiWL">—</div>
+                    </div>
+                    <div class="metric-box">
+                        <label>Profit Pts</label>
+                        <div class="metric-value" id="protoSpotKpiProfit" style="color:var(--emerald);">—</div>
+                    </div>
+                    <div class="metric-box">
+                        <label>Loss Pts</label>
+                        <div class="metric-value" id="protoSpotKpiLoss" style="color:#f87171;">—</div>
+                    </div>
+                    <div class="metric-box">
+                        <label>Aggregate Net Pts</label>
+                        <div class="metric-value" id="protoSpotKpiNet">—</div>
+                    </div>
+                </div>
+                <div style="overflow-x:auto;">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>#</th>
+                                <th>Date</th>
+                                <th>Side</th>
+                                <th>Entry (IST)</th>
+                                <th>8 EMA</th>
+                                <th>Entry spot</th>
+                                <th>Exit (IST)</th>
+                                <th>Exit spot</th>
+                                <th>P&amp;L</th>
+                                <th>Cum</th>
+                                <th>Reason</th>
+                            </tr>
+                        </thead>
+                        <tbody id="protoSpotReplayTableBody">
+                            <tr><td colspan="11" style="text-align:center; color:var(--text-muted); padding:16px;">Run spot replay to populate trades.</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
             <!-- Date-Range Super Trail Backtester -->
             <!-- ══ BACKTEST LAB — robust, honest, held-out ══ -->
             <div class="card" style="margin-top:20px; border:1px solid rgba(56,189,248,0.4); background:linear-gradient(180deg, rgba(13,19,34,0.96), rgba(16,28,40,0.96));">
@@ -8129,6 +8211,136 @@ input[type=checkbox],input[type=radio] { min-width:14px; min-height:14px; }
             }).join("");
 
             renderTradeAnalysis("replayAnalysis", trades);
+        }
+
+        let _protoSpotReplayPayload = null;
+
+        function presetProtoSpotReplayDates(kind) {
+            const inp = document.getElementById("protoSpotReplayDates");
+            if (!inp) return;
+            if (kind === "dec0308") {
+                inp.value = "2026-12-03,2026-12-04,2026-12-07,2026-12-08";
+                return;
+            }
+            const sel = document.getElementById("replayDateSelect");
+            inp.value = (sel && sel.value) ? sel.value : "2026-12-08";
+        }
+
+        function setProtoSpotKpis(ag) {
+            if (!ag) return;
+            const net = Number(ag.net_pts || 0);
+            document.getElementById("protoSpotKpiTrades").textContent = ag.total_trades ?? "—";
+            document.getElementById("protoSpotKpiWL").textContent = `${ag.wins}/${ag.losses}`;
+            document.getElementById("protoSpotKpiProfit").textContent = "+" + Number(ag.profit_pts || 0).toFixed(2);
+            document.getElementById("protoSpotKpiLoss").textContent = Number(ag.loss_pts || 0).toFixed(2);
+            const netEl = document.getElementById("protoSpotKpiNet");
+            netEl.textContent = (net >= 0 ? "+" : "") + net.toFixed(2);
+            netEl.style.color = net >= 0 ? "var(--emerald)" : "#f87171";
+        }
+
+        function renderProtoSpotReplay(data) {
+            const auditEl = document.getElementById("protoSpotReplayAudit");
+            const lines = [];
+            const ca = data.candle_audit || {};
+            Object.keys(ca).sort().forEach(d => {
+                const c = ca[d];
+                lines.push(`${d} | ${c.data_source || ""} | bars=${c.bar_count} | ${c.first_ist} → ${c.last_ist} | O=${c.open} H=${c.high} L=${c.low} C=${c.close}`);
+            });
+            auditEl.innerHTML = lines.map(l => `<div>${l}</div>`).join("");
+
+            const tbody = document.getElementById("protoSpotReplayTableBody");
+            tbody.innerHTML = "";
+            const blocks = [];
+            if (data.variants) {
+                if (data.variants.fixed_40) blocks.push({ label: "Fixed 40/40", block: data.variants.fixed_40 });
+                if (data.variants.candle_trail) blocks.push({ label: "8 EMA / Candle Trail", block: data.variants.candle_trail });
+            } else {
+                blocks.push({ label: "", block: data });
+            }
+
+            blocks.forEach(({ label, block }, bi) => {
+                if (label && blocks.length > 1) {
+                    tbody.insertAdjacentHTML("beforeend", `<tr><td colspan="11" style="font-weight:800; color:#34d399; padding:10px 8px; background:rgba(16,185,129,0.08);">${label}</td></tr>`);
+                }
+                if (bi === 0) setProtoSpotKpis(block.aggregate);
+                if (blocks.length > 1 && bi === 1 && data.variants?.fixed_40 && data.variants?.candle_trail) {
+                    const f = data.variants.fixed_40.aggregate?.net_pts;
+                    const t = data.variants.candle_trail.aggregate?.net_pts;
+                    document.getElementById("protoSpotKpiNet").textContent = `Fixed ${f >= 0 ? "+" : ""}${Number(f).toFixed(2)} | Trail ${t >= 0 ? "+" : ""}${Number(t).toFixed(2)}`;
+                }
+                (block.trades || []).forEach(t => {
+                    const pnl = Number(t.pnl_pts);
+                    const pnlCls = pnl >= 0 ? "color:var(--emerald)" : "color:#f87171";
+                    tbody.insertAdjacentHTML("beforeend", `<tr>
+                        <td>${t.idx}</td><td>${t.date}</td><td>${t.side}</td><td>${t.entry_ist || ""}</td>
+                        <td>${Number(t.ema8).toFixed(2)}</td><td>${Number(t.entry_spot).toFixed(2)}</td>
+                        <td>${t.exit_ist || ""}</td><td>${Number(t.exit_spot).toFixed(2)}</td>
+                        <td style="${pnlCls}">${pnl >= 0 ? "+" : ""}${pnl.toFixed(2)}</td>
+                        <td>${Number(t.cum_pts) >= 0 ? "+" : ""}${Number(t.cum_pts).toFixed(2)}</td>
+                        <td>${t.reason || ""}</td></tr>`);
+                });
+            });
+        }
+
+        async function runProtoSpotReplay() {
+            const dates = (document.getElementById("protoSpotReplayDates")?.value || "")
+                .split(",").map(s => s.trim()).filter(Boolean);
+            const mode = document.getElementById("protoSpotReplayMode")?.value || "fixed_40";
+            const source = document.getElementById("protoSpotReplaySource")?.value || "local";
+            const auditEl = document.getElementById("protoSpotReplayAudit");
+            if (!dates.length) {
+                alert("Enter at least one date.");
+                return;
+            }
+            if (auditEl) auditEl.textContent = "Running spot replay…";
+            try {
+                const res = await fetch("/api/replay/ema8_prototype_spot", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ dates, mode, source }),
+                });
+                const data = await res.json();
+                if (!data.ok) {
+                    alert("Spot replay error: " + (data.error || res.status));
+                    if (auditEl) auditEl.textContent = "";
+                    return;
+                }
+                _protoSpotReplayPayload = data;
+                renderProtoSpotReplay(data);
+            } catch (e) {
+                alert("Spot replay request failed: " + e.message);
+                if (auditEl) auditEl.textContent = "";
+            }
+        }
+
+        function exportProtoSpotReplayCsv() {
+            if (!_protoSpotReplayPayload) {
+                alert("Run spot replay first.");
+                return;
+            }
+            const collect = (block) => (block?.trades || []).map(t => [
+                t.idx, t.date, t.side, t.entry_ist, t.ema8, t.entry_spot, t.exit_ist, t.exit_spot, t.pnl_pts, t.cum_pts, t.reason
+            ]);
+            const headers = ["#", "Date", "Side", "Entry_IST", "EMA8", "Entry_Spot", "Exit_IST", "Exit_Spot", "PnL_Pts", "Cum_Pts", "Reason"];
+            let rows = [];
+            const p = _protoSpotReplayPayload;
+            if (p.variants) {
+                rows.push(["Fixed 40/40"]);
+                rows = rows.concat(collect(p.variants.fixed_40));
+                rows.push([]);
+                rows.push(["8 EMA / Candle Trail"]);
+                rows = rows.concat(collect(p.variants.candle_trail));
+            } else {
+                rows = collect(p);
+            }
+            const esc = v => `"${String(v ?? "").replace(/"/g, '""')}"`;
+            const csv = [headers.map(esc).join(",")].concat(rows.map(r => (Array.isArray(r) ? r : [r]).map(esc).join(","))).join("\n");
+            const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+            const a = document.createElement("a");
+            a.href = URL.createObjectURL(blob);
+            a.download = "ema8_prototype_15m_spot_replay.csv";
+            a.click();
+            URL.revokeObjectURL(a.href);
         }
 
         async function runHistoricalReplay() {

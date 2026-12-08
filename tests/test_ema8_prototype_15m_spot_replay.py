@@ -66,3 +66,64 @@ def test_cli_main_smoke_if_market_db():
     assert data.get("mode") == "spot_only"
     for label in ("Fixed 40/40", "8 EMA / Candle Trail"):
         assert label in (data.get("configs") or {})
+
+
+DEC_WINDOW = ["2026-12-03", "2026-12-04", "2026-12-07", "2026-12-08"]
+
+
+def test_spot_replay_api_fixed_40_dec_window():
+    market = ROOT / "ict_smc_app/backend/data/ict_smc.sqlite3"
+    if not market.exists():
+        return
+    from analyst.ema8_prototype_spot_replay_api_8510 import execute_ema8_prototype_spot_replay_api
+
+    res = execute_ema8_prototype_spot_replay_api(
+        dates=DEC_WINDOW,
+        mode="fixed_40",
+        source="local",
+        market_db=market,
+        compare_dhan=False,
+    )
+    assert res.get("ok") is True
+    assert len(res.get("trades") or []) == 26
+    assert abs(float(res["aggregate"]["net_pts"]) - 123.65) < 0.01
+
+
+def test_post_api_replay_ema8_prototype_spot():
+    """POST /api/replay/ema8_prototype_spot body → run_ema8_prototype_spot_replay_request."""
+    market = ROOT / "ict_smc_app/backend/data/ict_smc.sqlite3"
+    if not market.exists():
+        return
+    from analyst.ema8_prototype_spot_replay_api_8510 import run_ema8_prototype_spot_replay_request
+
+    data = run_ema8_prototype_spot_replay_request(
+        {"dates": DEC_WINDOW, "mode": "fixed_40", "source": "local"}
+    )
+    assert data.get("ok") is True
+    assert len(data.get("trades") or []) == 26
+    assert abs(float(data["aggregate"]["net_pts"]) - 123.65) < 0.01
+
+    try:
+        import asyncio
+
+        from fastapi import Body, FastAPI
+        from fastapi.responses import JSONResponse
+        from fastapi.testclient import TestClient
+    except ImportError:
+        return
+
+    mini = FastAPI()
+
+    @mini.post("/api/replay/ema8_prototype_spot")
+    async def _route(body: dict = Body(default_factory=dict)):
+        res = await asyncio.to_thread(run_ema8_prototype_spot_replay_request, body or {})
+        return JSONResponse(content=res)
+
+    r = TestClient(mini).post(
+        "/api/replay/ema8_prototype_spot",
+        json={"dates": DEC_WINDOW, "mode": "fixed_40", "source": "local"},
+    )
+    assert r.status_code == 200, r.text
+    wire = r.json()
+    assert wire.get("ok") is True
+    assert len(wire.get("trades") or []) == 26
