@@ -122,6 +122,86 @@ def scoreboard(trades: List[Dict[str, Any]]) -> Dict[str, Any]:
     }
 
 
+def format_ts_ist(ts: Optional[int]) -> str:
+    if ts is None or int(ts) <= 0:
+        return "?"
+    return (
+        pd.to_datetime(int(ts), unit="s", utc=True)
+        .tz_convert(IST)
+        .strftime("%Y-%m-%d %H:%M:%S IST")
+    )
+
+
+def session_ohlc_from_sqlite(market_db: Path, session_day: str, sec_id: str = "13") -> Dict[str, Any]:
+    """Session 09:15–15:30 OHLC summary for NIFTY spot 1m (sec_id=13)."""
+    if not market_db.exists():
+        raise FileNotFoundError(f"market db missing: {market_db}")
+    with sqlite3.connect(f"file:{market_db}?mode=ro", uri=True, timeout=10) as conn:
+        row = conn.execute(
+            """
+            SELECT COUNT(*), MIN(ts), MAX(ts),
+                   (SELECT o FROM candles_1m WHERE sec_id=? AND date(ts,'unixepoch','+330 minutes')=?
+                    AND strftime('%H:%M', ts, 'unixepoch', '+330 minutes') BETWEEN '09:15' AND '15:30'
+                    ORDER BY ts ASC LIMIT 1),
+                   (SELECT MAX(h) FROM candles_1m WHERE sec_id=? AND date(ts,'unixepoch','+330 minutes')=?
+                    AND strftime('%H:%M', ts, 'unixepoch', '+330 minutes') BETWEEN '09:15' AND '15:30'),
+                   (SELECT MIN(l) FROM candles_1m WHERE sec_id=? AND date(ts,'unixepoch','+330 minutes')=?
+                    AND strftime('%H:%M', ts, 'unixepoch', '+330 minutes') BETWEEN '09:15' AND '15:30'),
+                   (SELECT c FROM candles_1m WHERE sec_id=? AND date(ts,'unixepoch','+330 minutes')=?
+                    AND strftime('%H:%M', ts, 'unixepoch', '+330 minutes') BETWEEN '09:15' AND '15:30'
+                    ORDER BY ts DESC LIMIT 1)
+            FROM candles_1m
+            WHERE sec_id=? AND date(ts,'unixepoch','+330 minutes')=?
+              AND strftime('%H:%M', ts, 'unixepoch', '+330 minutes') BETWEEN '09:15' AND '15:30'
+            """,
+            (sec_id, session_day, sec_id, session_day, sec_id, session_day, sec_id, session_day, sec_id, session_day),
+        ).fetchone()
+    return {
+        "session_day": session_day,
+        "sec_id": sec_id,
+        "bar_count": int(row[0] or 0),
+        "ts_first": int(row[1] or 0),
+        "ts_last": int(row[2] or 0),
+        "open": float(row[3]) if row[3] is not None else None,
+        "high": float(row[4]) if row[4] is not None else None,
+        "low": float(row[5]) if row[5] is not None else None,
+        "close": float(row[6]) if row[6] is not None else None,
+    }
+
+
+def session_ohlc_from_dhan_rows(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
+    if not rows:
+        return {"bar_count": 0, "open": None, "high": None, "low": None, "close": None, "ts_first": 0, "ts_last": 0}
+    ordered = sorted(rows, key=lambda r: int(r["ts"]))
+    highs = [float(r["h"]) for r in ordered]
+    lows = [float(r["l"]) for r in ordered]
+    return {
+        "bar_count": len(ordered),
+        "ts_first": int(ordered[0]["ts"]),
+        "ts_last": int(ordered[-1]["ts"]),
+        "open": float(ordered[0]["o"]),
+        "high": max(highs),
+        "low": min(lows),
+        "close": float(ordered[-1]["c"]),
+    }
+
+
+def compare_ohlc(local: Dict[str, Any], remote: Dict[str, Any]) -> Dict[str, Any]:
+    def delta(a: Optional[float], b: Optional[float]) -> Optional[float]:
+        if a is None or b is None:
+            return None
+        return round(float(b) - float(a), 4)
+
+    return {
+        "bars_local": local.get("bar_count"),
+        "bars_dhan": remote.get("bar_count"),
+        "d_open": delta(local.get("open"), remote.get("open")),
+        "d_high": delta(local.get("high"), remote.get("high")),
+        "d_low": delta(local.get("low"), remote.get("low")),
+        "d_close": delta(local.get("close"), remote.get("close")),
+    }
+
+
 def is_candle_trail_mode(proto_block: Dict[str, Any]) -> bool:
     tm = str(proto_block.get("trailing_mode") or "").lower().replace("-", "_")
     return tm in ("candle_trail", "ema_candle_trail")

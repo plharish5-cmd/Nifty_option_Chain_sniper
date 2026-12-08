@@ -49,7 +49,11 @@ def test_cli_main_smoke_if_market_db():
     if not market.exists():
         return
     proc = subprocess.run(
-        [sys.executable, str(ROOT / "scripts/replay_ema8_prototype_15m_spot.py")],
+        [
+            sys.executable,
+            str(ROOT / "scripts/replay_ema8_prototype_15m_spot.py"),
+            "--no-dhan-compare",
+        ],
         cwd=str(ROOT),
         capture_output=True,
         text=True,
