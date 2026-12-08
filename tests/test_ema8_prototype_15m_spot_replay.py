@@ -71,6 +71,21 @@ def test_cli_main_smoke_if_market_db():
 DEC_WINDOW = ["2026-12-03", "2026-12-04", "2026-12-07", "2026-12-08"]
 
 
+def test_replay_cli_parse_date_list():
+    from scripts.replay_ema8_prototype_15m_spot import dates_inclusive, parse_date_list
+
+    assert parse_date_list(["2026-11-02,2026-11-03", "2026-11-04"]) == (
+        "2026-11-02",
+        "2026-11-03",
+        "2026-11-04",
+    )
+    assert dates_inclusive("2026-11-02", "2026-11-04") == (
+        "2026-11-02",
+        "2026-11-03",
+        "2026-11-04",
+    )
+
+
 def test_entry_cutoff_1430_blocks_late_entries():
     from analyst.ema8_prototype_risk_regime_8510 import entry_cutoff_blocks
 
