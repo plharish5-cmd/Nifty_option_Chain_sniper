@@ -53,7 +53,9 @@ def test_any_close_desk_default_when_unset():
     sc = {"ema8_prototype": {"enabled": True}}
     merge_ema8_prototype_desk_defaults(sc)
     assert sc["ema8_prototype"]["arm_mode"] == "any_close"
-    assert sc["ema8_prototype"]["trailing_mode"] == "ema_candle_trail"
+    assert sc["ema8_prototype"]["trailing_mode"] == "fixed_40"
+    assert sc["ema8_prototype"]["cutoff_enabled"] is False
+    assert sc["ema8_prototype"]["chop_box_cooldown_enabled"] is False
     sc2 = {"ema8_prototype": {"arm_mode": "cross_only"}}
     merge_ema8_prototype_desk_defaults(sc2)
     assert sc2["ema8_prototype"]["arm_mode"] == "cross_only"

@@ -71,6 +71,18 @@ def test_cli_main_smoke_if_market_db():
 DEC_WINDOW = ["2026-12-03", "2026-12-04", "2026-12-07", "2026-12-08"]
 
 
+def test_risk_overlay_defaults_match_baseline():
+    from analyst.ema8_prototype_cfg_overlay_8510 import RISK_OVERLAY_DEFAULTS, read_risk_overlay
+
+    assert RISK_OVERLAY_DEFAULTS["cutoff_enabled"] is False
+    assert RISK_OVERLAY_DEFAULTS["cutoff_hhmm"] == ""
+    assert RISK_OVERLAY_DEFAULTS["chop_box_cooldown_enabled"] is False
+    assert RISK_OVERLAY_DEFAULTS["be_lock_trigger_pts"] == 0.0
+    ov = read_risk_overlay({})
+    assert ov["cutoff_enabled"] is False
+    assert ov["chop_box_cooldown_enabled"] is False
+
+
 def test_replay_cli_parse_date_list():
     from scripts.replay_ema8_prototype_15m_spot import dates_inclusive, parse_date_list
 
@@ -166,7 +178,6 @@ def test_spot_replay_api_fixed_40_dec_window():
         source="local",
         market_db=market,
         compare_dhan=False,
-        risk_body={"cutoff_enabled": False, "chop_box_cooldown_enabled": False},
     )
     assert res.get("ok") is True
     assert len(res.get("trades") or []) == 26
@@ -181,13 +192,7 @@ def test_post_api_replay_ema8_prototype_spot():
     from analyst.ema8_prototype_spot_replay_api_8510 import run_ema8_prototype_spot_replay_request
 
     data = run_ema8_prototype_spot_replay_request(
-        {
-            "dates": DEC_WINDOW,
-            "mode": "fixed_40",
-            "source": "local",
-            "cutoff_enabled": False,
-            "chop_box_cooldown_enabled": False,
-        }
+        {"dates": DEC_WINDOW, "mode": "fixed_40", "source": "local"}
     )
     assert data.get("ok") is True
     assert len(data.get("trades") or []) == 26
@@ -211,13 +216,7 @@ def test_post_api_replay_ema8_prototype_spot():
 
     r = TestClient(mini).post(
         "/api/replay/ema8_prototype_spot",
-        json={
-            "dates": DEC_WINDOW,
-            "mode": "fixed_40",
-            "source": "local",
-            "cutoff_enabled": False,
-            "chop_box_cooldown_enabled": False,
-        },
+        json={"dates": DEC_WINDOW, "mode": "fixed_40", "source": "local"},
     )
     assert r.status_code == 200, r.text
     wire = r.json()

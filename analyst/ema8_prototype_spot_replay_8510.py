@@ -40,9 +40,9 @@ class ReplayConfig:
     square_off_time: str = EOD_HM
     trailing_mode: str = TRAILING_FIXED_40
     trail_after_target_enabled: bool = False
-    cutoff_enabled: bool = True
-    cutoff_hhmm: str = "14:30"
-    chop_box_cooldown_enabled: bool = True
+    cutoff_enabled: bool = False
+    cutoff_hhmm: str = ""
+    chop_box_cooldown_enabled: bool = False
     chop_box_range_pts: float = 15.0
     be_lock_trigger_pts: float = 0.0
     be_lock_offset_pts: float = 3.0

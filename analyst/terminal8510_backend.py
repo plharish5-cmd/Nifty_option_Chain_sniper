@@ -6801,8 +6801,10 @@ class QuantTerminalBackend:
 
     def get_ema8_prototype_filter_config(self) -> Dict[str, Any]:
         from analyst.ema8_prototype_8510 import load_ema8_prototype_cfg, normalize_arm_mode
+        from analyst.ema8_prototype_cfg_overlay_8510 import read_risk_overlay
 
         c = load_ema8_prototype_cfg(self.scanner_cfg)
+        risk = read_risk_overlay(self.scanner_cfg)
         from analyst.real_daily_stop_8510 import real_stop_telemetry
 
         out = {
@@ -6821,12 +6823,18 @@ class QuantTerminalBackend:
             "reentry_same_side": bool(c.get("reentry_same_side", True)),
             "reentry_after_stop_loss": bool(c.get("reentry_after_stop_loss", False)),
             "arm_mode": normalize_arm_mode(c),
-            "trailing_mode": str((c.get("trailing_mode") or "ema_candle_trail")),
+            "trailing_mode": str((c.get("trailing_mode") or "fixed_40")),
             "touch_tol_pts": float(c.get("touch_tol_pts", 3.0)),
             "touch_tol_slow_pts": float(c.get("touch_tol_slow_pts", 0.0)),
-            "cutoff_hhmm": str(c.get("cutoff_hhmm") or "14:30")[:5],
-            "cutoff_enabled": bool(c.get("cutoff_enabled", True)),
-            "chop_box_cooldown_enabled": bool(c.get("chop_box_cooldown_enabled", True)),
+            "cutoff_hhmm": str(c["cutoff_hhmm"] if "cutoff_hhmm" in c else risk["cutoff_hhmm"])[:5],
+            "cutoff_enabled": bool(
+                c["cutoff_enabled"] if "cutoff_enabled" in c else risk["cutoff_enabled"]
+            ),
+            "chop_box_cooldown_enabled": bool(
+                c["chop_box_cooldown_enabled"]
+                if "chop_box_cooldown_enabled" in c
+                else risk["chop_box_cooldown_enabled"]
+            ),
             "chop_box_range_pts": float(c.get("chop_box_range_pts") or 15.0),
             "be_lock_trigger_pts": float(c.get("be_lock_trigger_pts") or 0.0),
             "be_lock_offset_pts": float(c.get("be_lock_offset_pts") or 3.0),
@@ -10271,7 +10279,7 @@ class QuantTerminalBackend:
                     self._proto_chop_tracker.on_trade_closed(
                         pnl_pts,
                         e8_ent,
-                        enabled=bool(overlay.get("chop_box_cooldown_enabled", True)),
+                        enabled=bool(overlay.get("chop_box_cooldown_enabled", False)),
                         range_pts=float(overlay.get("chop_box_range_pts") or 15.0),
                     )
             except Exception as chop_exc:

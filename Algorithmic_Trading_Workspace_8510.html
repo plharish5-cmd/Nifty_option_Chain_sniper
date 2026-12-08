@@ -2547,8 +2547,8 @@ input[type=checkbox],input[type=radio] { min-width:14px; min-height:14px; }
                             </div>
                             <div class="filter-group" style="margin-top:6px;">
                                 <span class="filter-group-title">Risk / regime</span>
-                                <label><input type="checkbox" id="protoCutoffOn" checked> 14:30 Cutoff (ON)</label>
-                                <label><input type="checkbox" id="protoChopBoxOn" checked> Chop-Box Cooldown 15p (ON)</label>
+                                <label><input type="checkbox" id="protoCutoffOn"> 14:30 Cutoff (OFF)</label>
+                                <label><input type="checkbox" id="protoChopBoxOn"> Chop-Box Cooldown 15p (OFF)</label>
                                 <label style="margin-left:8px;">BE Lock</label>
                                 <select id="protoBeLockPts" style="min-width:88px;">
                                     <option value="0" selected>OFF</option>
@@ -3308,8 +3308,8 @@ input[type=checkbox],input[type=radio] { min-width:14px; min-height:14px; }
                     <button type="button" class="cyan-btn" onclick="runProtoSpotReplay()">▶ Run 15m Spot Replay</button>
                 </div>
                 <div style="display:flex; flex-wrap:wrap; gap:12px; align-items:center; margin-bottom:10px; font-size:11px;">
-                    <label><input type="checkbox" id="protoSpotCutoffOn" checked> 14:30 Cutoff</label>
-                    <label><input type="checkbox" id="protoSpotChopOn" checked> Chop-Box 15p</label>
+                    <label><input type="checkbox" id="protoSpotCutoffOn"> 14:30 Cutoff (OFF)</label>
+                    <label><input type="checkbox" id="protoSpotChopOn"> Chop-Box 15p (OFF)</label>
                     <label>BE Lock <select id="protoSpotBeLock"><option value="0" selected>OFF</option><option value="25">+25</option><option value="30">+30</option></select></label>
                 </div>
                 <div id="protoSpotReplayAudit" style="font-size:11px; font-family:var(--font-mono); color:#94a3b8; margin-bottom:12px; line-height:1.55;"></div>
@@ -7097,11 +7097,11 @@ input[type=checkbox],input[type=radio] { min-width:14px; min-height:14px; }
             }
             if ("cutoff_enabled" in cfg) {
                 const el = document.getElementById("protoCutoffOn");
-                if (el) el.checked = cfg.cutoff_enabled !== false;
+                if (el) el.checked = cfg.cutoff_enabled === true;
             }
             if ("chop_box_cooldown_enabled" in cfg) {
                 const el = document.getElementById("protoChopBoxOn");
-                if (el) el.checked = cfg.chop_box_cooldown_enabled !== false;
+                if (el) el.checked = cfg.chop_box_cooldown_enabled === true;
             }
             if ("be_lock_trigger_pts" in cfg) {
                 const sel = document.getElementById("protoBeLockPts");
@@ -7420,6 +7420,7 @@ input[type=checkbox],input[type=radio] { min-width:14px; min-height:14px; }
                     arm_mode: document.getElementById('protoArmAny')?.checked === true ? 'any_close' : 'cross_only',
                     trailing_mode: document.getElementById('protoTrailFixed')?.checked ? 'fixed_40' : 'ema_candle_trail',
                     cutoff_enabled: document.getElementById('protoCutoffOn')?.checked === true,
+                    cutoff_hhmm: document.getElementById('protoCutoffOn')?.checked ? '14:30' : '',
                     chop_box_cooldown_enabled: document.getElementById('protoChopBoxOn')?.checked === true,
                     be_lock_trigger_pts: parseFloat(document.getElementById('protoBeLockPts')?.value || '0'),
                     oi_filters: {
@@ -8333,6 +8334,7 @@ input[type=checkbox],input[type=radio] { min-width:14px; min-height:14px; }
                         mode,
                         source,
                         cutoff_enabled: document.getElementById("protoSpotCutoffOn")?.checked === true,
+                        cutoff_hhmm: document.getElementById("protoSpotCutoffOn")?.checked ? "14:30" : "",
                         chop_box_cooldown_enabled: document.getElementById("protoSpotChopOn")?.checked === true,
                         be_lock_trigger_pts: parseFloat(document.getElementById("protoSpotBeLock")?.value || "0"),
                     }),

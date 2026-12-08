@@ -7,9 +7,9 @@ TRAILING_FIXED_40 = "fixed_40"
 TRAILING_EMA_CANDLE = "ema_candle_trail"
 
 RISK_OVERLAY_DEFAULTS: Dict[str, Any] = {
-    "cutoff_hhmm": "14:30",
-    "cutoff_enabled": True,
-    "chop_box_cooldown_enabled": True,
+    "cutoff_hhmm": "",
+    "cutoff_enabled": False,
+    "chop_box_cooldown_enabled": False,
     "chop_box_range_pts": 15.0,
     "be_lock_trigger_pts": 0.0,
     "be_lock_offset_pts": 3.0,
@@ -50,7 +50,7 @@ def merge_ema8_prototype_desk_defaults(scanner_cfg: Dict[str, Any]) -> None:
     if "arm_mode" not in block:
         block["arm_mode"] = "any_close"
     if "trailing_mode" not in block:
-        block["trailing_mode"] = TRAILING_EMA_CANDLE
+        block["trailing_mode"] = TRAILING_FIXED_40
     for k, v in RISK_OVERLAY_DEFAULTS.items():
         if k not in block:
             block[k] = v

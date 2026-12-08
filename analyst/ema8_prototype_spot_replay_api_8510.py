@@ -276,7 +276,7 @@ def replay_session_spot(
                 tracker.on_trade_closed(
                     pnl,
                     e8_entry,
-                    enabled=bool(overlay.get("chop_box_cooldown_enabled", True)),
+                    enabled=bool(overlay.get("chop_box_cooldown_enabled", False)),
                     range_pts=float(overlay.get("chop_box_range_pts") or 15.0),
                 )
     trades.sort(key=lambda t: t.get("entry_time_ist") or "")
@@ -568,6 +568,7 @@ def run_ema8_prototype_spot_replay_request(body: Dict[str, Any]) -> Dict[str, An
         body = {
             **(body or {}),
             "cutoff_enabled": False,
+            "cutoff_hhmm": "",
             "chop_box_cooldown_enabled": False,
             "be_lock_trigger_pts": 0.0,
         }

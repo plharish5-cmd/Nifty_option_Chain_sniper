@@ -52,9 +52,11 @@ class ChopBoxTracker:
 
 
 def entry_cutoff_blocks(entry_hm: str, overlay: Dict[str, Any]) -> bool:
-    if not bool(overlay.get("cutoff_enabled", True)):
+    if not bool(overlay.get("cutoff_enabled", False)):
         return False
-    cut = str(overlay.get("cutoff_hhmm") or "14:30")[:5]
+    cut = str(overlay.get("cutoff_hhmm") or "")[:5]
+    if not cut:
+        return False
     hm = str(entry_hm or "")[:5]
     if not hm:
         return False
@@ -68,7 +70,7 @@ def chop_box_blocks_entry(
 ) -> bool:
     return tracker.blocks_entry(
         current_e8,
-        enabled=bool(overlay.get("chop_box_cooldown_enabled", True)),
+        enabled=bool(overlay.get("chop_box_cooldown_enabled", False)),
         range_pts=float(overlay.get("chop_box_range_pts") or 15.0),
     )
 
