@@ -152,6 +152,54 @@ def write_report(report: Dict[str, Any], path: Path = REPORT_JSON) -> None:
     print(f"\nSaved: {path}\nSaved: {md}")
 
 
+def run_ablation(days: Tuple[str, ...] = REPLAY_DAYS, source: str = "local") -> int:
+    from analyst.ema8_prototype_spot_replay_8510 import CONFIG_BASELINE, CONFIG_IMPROVED
+    from analyst.ema8_prototype_spot_replay_api_8510 import run_spot_replay_core
+
+    presets = [
+        ("(a) Baseline", CONFIG_BASELINE),
+        ("(b) Default Improved", CONFIG_IMPROVED),
+        (
+            "(c) Improved + BE=25",
+            ReplayConfig(
+                name="BE25",
+                cutoff_enabled=True,
+                chop_box_cooldown_enabled=True,
+                be_lock_trigger_pts=25.0,
+            ),
+        ),
+        (
+            "(d) Improved + BE=30",
+            ReplayConfig(
+                name="BE30",
+                cutoff_enabled=True,
+                chop_box_cooldown_enabled=True,
+                be_lock_trigger_pts=30.0,
+            ),
+        ),
+    ]
+    print("\n=== 1m MFE ablation (Fixed 40/40, sec_id=13) ===")
+    for label, rc in presets:
+        cfg = ReplayConfig(
+            name=CONFIG_A.name,
+            trailing_mode=CONFIG_A.trailing_mode,
+            trail_after_target_enabled=CONFIG_A.trail_after_target_enabled,
+            cutoff_enabled=rc.cutoff_enabled,
+            cutoff_hhmm=rc.cutoff_hhmm,
+            chop_box_cooldown_enabled=rc.chop_box_cooldown_enabled,
+            chop_box_range_pts=rc.chop_box_range_pts,
+            be_lock_trigger_pts=rc.be_lock_trigger_pts,
+            be_lock_offset_pts=rc.be_lock_offset_pts,
+        )
+        rep = run_spot_replay_core(days, configs=(cfg,), source=source, compare_dhan=False)
+        sb = (rep.get("configs") or {}).get(CONFIG_A.name, {}).get("scoreboard_4day") or {}
+        print(
+            f"{label}: Trades={sb.get('trades')} Win%={sb.get('win_rate_pct')}% "
+            f"Net={sb.get('total_spot_pts'):+.2f} MaxDD={sb.get('max_drawdown_pts')}"
+        )
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="15m EMA8 prototype spot-only replay")
     parser.add_argument(
@@ -165,8 +213,15 @@ def main() -> int:
         action="store_true",
         help="Skip Dhan OHLC cross-check when credentials are set",
     )
+    parser.add_argument(
+        "--ablation",
+        action="store_true",
+        help="Run Dec 03–08 Fixed-40 ablation (baseline vs improved vs BE lock)",
+    )
     args = parser.parse_args()
     try:
+        if args.ablation:
+            return run_ablation(source=args.source)
         report = run_spot_replay(
             source=args.source,
             compare_dhan=not args.no_dhan_compare,

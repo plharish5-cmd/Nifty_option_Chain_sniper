@@ -14,6 +14,11 @@ from analyst.ema8_prototype_8510 import (
     note_prototype_exit,
     reentry_enabled,
 )
+from analyst.ema8_prototype_risk_regime_8510 import (
+    ChopBoxTracker,
+    apply_proto_entry_risk_filters,
+    read_risk_overlay,
+)
 from analyst.ema8_prototype_spot_replay_8510 import (
     CONFIG_A,
     CONFIG_B,
@@ -151,6 +156,7 @@ def replay_session_spot(
     scanner_cfg: Dict[str, Any],
     market_db: Path,
     proto_block: Dict[str, Any],
+    chop_tracker: Optional[ChopBoxTracker] = None,
 ) -> List[Dict[str, Any]]:
     scanner_cfg = dict(scanner_cfg)
     scanner_cfg["ema8_prototype"] = proto_block
@@ -159,6 +165,10 @@ def replay_session_spot(
     trades: List[Dict[str, Any]] = []
     proto_state: Dict[str, Any] = {"day": session_day}
     sl_pts_cfg = float(proto_block.get("sl_pts") or 40)
+
+    tracker = chop_tracker or ChopBoxTracker()
+    tracker.on_session_day(session_day)
+    overlay = read_risk_overlay(scanner_cfg)
 
     events: List[Dict[str, Any]] = []
     with instrument_retouch(events, session_day, cfg):
@@ -213,7 +223,15 @@ def replay_session_spot(
                     act["time"] = hm
                     events.append(act)
 
-            for _sid, _sname, direc, tgt_pts, sl_pts, meta in signals:
+            filtered, _skip = apply_proto_entry_risk_filters(
+                signals,
+                entry_hm=hm,
+                current_e8=e8,
+                session_day=session_day,
+                tracker=tracker,
+                scanner_cfg=scanner_cfg,
+            )
+            for _sid, _sname, direc, tgt_pts, sl_pts, meta in filtered:
                 is_long = direc == "LONG"
                 entry_spot = round(float(meta.get("entry_spot") or c), 2)
                 entry_ts = int(meta.get("entry_ts") or bar_open_ts)
@@ -255,6 +273,12 @@ def replay_session_spot(
                 note_prototype_exit(proto_state, cfg, direc, proto_res.get("exit_reason"))
                 if not reentry_enabled(cfg):
                     proto_state["last_traded_direction"] = direc
+                tracker.on_trade_closed(
+                    pnl,
+                    e8_entry,
+                    enabled=bool(overlay.get("chop_box_cooldown_enabled", True)),
+                    range_pts=float(overlay.get("chop_box_range_pts") or 15.0),
+                )
     trades.sort(key=lambda t: t.get("entry_time_ist") or "")
     return trades
 
@@ -295,13 +319,21 @@ def run_spot_replay_core(
             "all_trades": [],
         }
         all_trades: List[Dict[str, Any]] = []
+        chop_tracker = ChopBoxTracker()
         for day in days:
             day_audit = session_audits.get(day) or {}
             src = str(day_audit.get("replay_data_source") or "unknown")
             _df1, df_15m, bars, day_to_1m = load_spot_frames(market_db, day, warmup_days=WARMUP_DAYS)
             proto_block = rc.to_proto_block()
             day_trades = replay_session_spot(
-                day, bars, df_15m, day_to_1m, scanner_cfg, market_db, proto_block
+                day,
+                bars,
+                df_15m,
+                day_to_1m,
+                scanner_cfg,
+                market_db,
+                proto_block,
+                chop_tracker=chop_tracker,
             )
             for t in day_trades:
                 t["data_source"] = src
@@ -433,6 +465,7 @@ def execute_ema8_prototype_spot_replay_api(
     source: str = "auto",
     market_db: Optional[Path] = None,
     compare_dhan: bool = True,
+    risk_body: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     if not dates:
         raise ValueError("dates required")
@@ -450,6 +483,7 @@ def execute_ema8_prototype_spot_replay_api(
         configs = (CONFIG_A,)
         mode = MODE_FIXED
 
+    configs = _apply_risk_overlay_to_configs(configs, risk_body or {})
     report = run_spot_replay_core(
         days,
         market_db=market_db,
@@ -486,13 +520,83 @@ def execute_ema8_prototype_spot_replay_api(
     }
 
 
+def _apply_risk_overlay_to_configs(
+    configs: Tuple[ReplayConfig, ...],
+    body: Dict[str, Any],
+) -> Tuple[ReplayConfig, ...]:
+    risk_keys = (
+        "cutoff_enabled",
+        "cutoff_hhmm",
+        "chop_box_cooldown_enabled",
+        "chop_box_range_pts",
+        "be_lock_trigger_pts",
+        "be_lock_offset_pts",
+    )
+    overrides = {k: body[k] for k in risk_keys if k in (body or {})}
+    if not overrides:
+        return configs
+    out: List[ReplayConfig] = []
+    for rc in configs:
+        merged = ReplayConfig(
+            name=rc.name,
+            arm_mode=rc.arm_mode,
+            touch_tol_pts=rc.touch_tol_pts,
+            target_pts=rc.target_pts,
+            sl_pts=rc.sl_pts,
+            square_off_time=rc.square_off_time,
+            trailing_mode=rc.trailing_mode,
+            trail_after_target_enabled=rc.trail_after_target_enabled,
+            cutoff_enabled=overrides.get("cutoff_enabled", rc.cutoff_enabled),
+            cutoff_hhmm=str(overrides.get("cutoff_hhmm", rc.cutoff_hhmm)),
+            chop_box_cooldown_enabled=overrides.get(
+                "chop_box_cooldown_enabled", rc.chop_box_cooldown_enabled
+            ),
+            chop_box_range_pts=float(overrides.get("chop_box_range_pts", rc.chop_box_range_pts)),
+            be_lock_trigger_pts=float(overrides.get("be_lock_trigger_pts", rc.be_lock_trigger_pts)),
+            be_lock_offset_pts=float(overrides.get("be_lock_offset_pts", rc.be_lock_offset_pts)),
+        )
+        out.append(merged)
+    return tuple(out)
+
+
 def run_ema8_prototype_spot_replay_request(body: Dict[str, Any]) -> Dict[str, Any]:
     """HTTP POST body handler for /api/replay/ema8_prototype_spot."""
     dates, mode, source = normalize_spot_replay_request(body or {})
     compare = source != "local"
+    preset = str((body or {}).get("risk_preset") or "").lower()
+    if preset == "baseline":
+        body = {
+            **(body or {}),
+            "cutoff_enabled": False,
+            "chop_box_cooldown_enabled": False,
+            "be_lock_trigger_pts": 0.0,
+        }
+    elif preset in ("improved", "default_improved"):
+        body = {
+            **(body or {}),
+            "cutoff_enabled": True,
+            "cutoff_hhmm": "14:30",
+            "chop_box_cooldown_enabled": True,
+            "be_lock_trigger_pts": 0.0,
+        }
+    elif preset == "be25":
+        body = {
+            **(body or {}),
+            "cutoff_enabled": True,
+            "chop_box_cooldown_enabled": True,
+            "be_lock_trigger_pts": 25.0,
+        }
+    elif preset == "be30":
+        body = {
+            **(body or {}),
+            "cutoff_enabled": True,
+            "chop_box_cooldown_enabled": True,
+            "be_lock_trigger_pts": 30.0,
+        }
     return execute_ema8_prototype_spot_replay_api(
         dates=dates,
         mode=mode,
         source=source,
         compare_dhan=compare,
+        risk_body=body,
     )

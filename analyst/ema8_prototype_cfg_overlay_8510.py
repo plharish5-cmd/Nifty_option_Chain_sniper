@@ -6,6 +6,42 @@ from typing import Any, Dict
 TRAILING_FIXED_40 = "fixed_40"
 TRAILING_EMA_CANDLE = "ema_candle_trail"
 
+RISK_OVERLAY_DEFAULTS: Dict[str, Any] = {
+    "cutoff_hhmm": "14:30",
+    "cutoff_enabled": True,
+    "chop_box_cooldown_enabled": True,
+    "chop_box_range_pts": 15.0,
+    "be_lock_trigger_pts": 0.0,
+    "be_lock_offset_pts": 3.0,
+}
+
+
+def merge_risk_overlay_fields(block: Dict[str, Any], updates: Dict[str, Any]) -> None:
+    for k in RISK_OVERLAY_DEFAULTS:
+        if k in updates:
+            block[k] = updates[k]
+    if "cutoff_enabled" in updates:
+        block["cutoff_enabled"] = bool(updates["cutoff_enabled"])
+    if "chop_box_cooldown_enabled" in updates:
+        block["chop_box_cooldown_enabled"] = bool(updates["chop_box_cooldown_enabled"])
+    if "be_lock_trigger_pts" in updates:
+        block["be_lock_trigger_pts"] = float(updates["be_lock_trigger_pts"])
+    if "chop_box_range_pts" in updates:
+        block["chop_box_range_pts"] = float(updates["chop_box_range_pts"])
+    if "be_lock_offset_pts" in updates:
+        block["be_lock_offset_pts"] = float(updates["be_lock_offset_pts"])
+    if "cutoff_hhmm" in updates:
+        block["cutoff_hhmm"] = str(updates["cutoff_hhmm"])[:5]
+
+
+def read_risk_overlay(scanner_cfg: Dict[str, Any]) -> Dict[str, Any]:
+    block = scanner_cfg.get("ema8_prototype") if isinstance(scanner_cfg.get("ema8_prototype"), dict) else {}
+    if not isinstance(block, dict):
+        block = {}
+    out = dict(RISK_OVERLAY_DEFAULTS)
+    out.update({k: block[k] for k in RISK_OVERLAY_DEFAULTS if k in block})
+    return out
+
 
 def merge_ema8_prototype_desk_defaults(scanner_cfg: Dict[str, Any]) -> None:
     block = scanner_cfg.setdefault("ema8_prototype", {})
@@ -15,6 +51,9 @@ def merge_ema8_prototype_desk_defaults(scanner_cfg: Dict[str, Any]) -> None:
         block["arm_mode"] = "any_close"
     if "trailing_mode" not in block:
         block["trailing_mode"] = TRAILING_EMA_CANDLE
+    for k, v in RISK_OVERLAY_DEFAULTS.items():
+        if k not in block:
+            block[k] = v
 
 
 def normalize_trailing_mode(cfg: Dict[str, Any]) -> str:

@@ -40,6 +40,12 @@ class ReplayConfig:
     square_off_time: str = EOD_HM
     trailing_mode: str = TRAILING_FIXED_40
     trail_after_target_enabled: bool = False
+    cutoff_enabled: bool = True
+    cutoff_hhmm: str = "14:30"
+    chop_box_cooldown_enabled: bool = True
+    chop_box_range_pts: float = 15.0
+    be_lock_trigger_pts: float = 0.0
+    be_lock_offset_pts: float = 3.0
 
     def to_proto_block(self) -> Dict[str, Any]:
         block = dict(DEFAULT_CFG)
@@ -70,6 +76,16 @@ class ReplayConfig:
         oi["mode"] = "log_only"
         oi["switches"] = {k: False for k in (oi.get("switches") or {})}
         block["oi_filters"] = oi
+        block.update(
+            {
+                "cutoff_enabled": bool(self.cutoff_enabled),
+                "cutoff_hhmm": str(self.cutoff_hhmm)[:5],
+                "chop_box_cooldown_enabled": bool(self.chop_box_cooldown_enabled),
+                "chop_box_range_pts": float(self.chop_box_range_pts),
+                "be_lock_trigger_pts": float(self.be_lock_trigger_pts),
+                "be_lock_offset_pts": float(self.be_lock_offset_pts),
+            }
+        )
         return block
 
 
@@ -82,6 +98,18 @@ CONFIG_B = ReplayConfig(
     name="8 EMA / Candle Trail",
     trailing_mode="candle_trail",
     trail_after_target_enabled=True,
+)
+CONFIG_BASELINE = ReplayConfig(
+    name="Baseline",
+    cutoff_enabled=False,
+    chop_box_cooldown_enabled=False,
+    be_lock_trigger_pts=0.0,
+)
+CONFIG_IMPROVED = ReplayConfig(
+    name="Default Improved",
+    cutoff_enabled=True,
+    chop_box_cooldown_enabled=True,
+    be_lock_trigger_pts=0.0,
 )
 
 
@@ -579,4 +607,6 @@ def simulate_spot_exit_for_proto(
         trail_after_target=trail_on,
         trail_trigger_pts=trail_trig,
         trail_move_to_breakeven=trail_be,
+        be_lock_trigger_pts=float(proto_block.get("be_lock_trigger_pts") or 0.0),
+        be_lock_offset_pts=float(proto_block.get("be_lock_offset_pts") or 3.0),
     )

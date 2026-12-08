@@ -5462,6 +5462,25 @@ class QuantTerminalBackend:
                 except Exception as _wd_exc:
                     log.debug("miss watchdog tick skipped: %s", _wd_exc)
                 if sigs:
+                    from analyst.ema8_prototype_risk_regime_8510 import (
+                        ChopBoxTracker,
+                        apply_proto_entry_risk_filters,
+                    )
+
+                    if not hasattr(self, "_proto_chop_tracker"):
+                        self._proto_chop_tracker = ChopBoxTracker()
+                    now_hm = datetime.now(IST).strftime("%H:%M")
+                    e8_live = float(
+                        (st.get("dynamic_e8") or (self._proto_ema_audit or {}).get("e8_live") or 0)
+                    )
+                    sigs, _risk_skip = apply_proto_entry_risk_filters(
+                        sigs,
+                        entry_hm=now_hm,
+                        current_e8=e8_live,
+                        session_day=session_day,
+                        tracker=self._proto_chop_tracker,
+                        scanner_cfg=self.scanner_cfg,
+                    )
                     from analyst.ema8_display_audit_8510 import format_ema_touch_audit
 
                     audit = getattr(self, "_proto_ema_audit", {}) or {}
@@ -6805,6 +6824,12 @@ class QuantTerminalBackend:
             "trailing_mode": str((c.get("trailing_mode") or "ema_candle_trail")),
             "touch_tol_pts": float(c.get("touch_tol_pts", 3.0)),
             "touch_tol_slow_pts": float(c.get("touch_tol_slow_pts", 0.0)),
+            "cutoff_hhmm": str(c.get("cutoff_hhmm") or "14:30")[:5],
+            "cutoff_enabled": bool(c.get("cutoff_enabled", True)),
+            "chop_box_cooldown_enabled": bool(c.get("chop_box_cooldown_enabled", True)),
+            "chop_box_range_pts": float(c.get("chop_box_range_pts") or 15.0),
+            "be_lock_trigger_pts": float(c.get("be_lock_trigger_pts") or 0.0),
+            "be_lock_offset_pts": float(c.get("be_lock_offset_pts") or 3.0),
             "oi_filters": dict(c.get("oi_filters") or {}),
         }
         out.update(real_stop_telemetry(self, "ema8_prototype"))
@@ -6834,6 +6859,12 @@ class QuantTerminalBackend:
             "trailing_mode",
             "touch_tol_pts",
             "touch_tol_slow_pts",
+            "cutoff_hhmm",
+            "cutoff_enabled",
+            "chop_box_cooldown_enabled",
+            "chop_box_range_pts",
+            "be_lock_trigger_pts",
+            "be_lock_offset_pts",
             "oi_filters",
         }
         block = self.scanner_cfg.setdefault("ema8_prototype", {})
@@ -6852,12 +6883,24 @@ class QuantTerminalBackend:
                 "slow_market_exact_line",
                 "reentry_same_side",
                 "reentry_after_stop_loss",
+                "cutoff_enabled",
+                "chop_box_cooldown_enabled",
             ):
                 block[k] = v is True or str(v).lower() in ("true", "1", "on", "yes")
             elif k == "execution_mode":
                 block[k] = str(v).upper()
-            elif k in ("ribbon_max_pts", "supertrend_factor", "touch_tol_pts", "touch_tol_slow_pts"):
+            elif k in (
+                "ribbon_max_pts",
+                "supertrend_factor",
+                "touch_tol_pts",
+                "touch_tol_slow_pts",
+                "chop_box_range_pts",
+                "be_lock_trigger_pts",
+                "be_lock_offset_pts",
+            ):
                 block[k] = float(v)
+            elif k == "cutoff_hhmm":
+                block[k] = str(v)[:5]
             elif k == "supertrend_length":
                 block[k] = int(v)
             elif k == "arm_mode":
@@ -8300,6 +8343,7 @@ class QuantTerminalBackend:
                         "spot_target_pts": tgt_pts_sig,
                         "spot_stop_pts": sl_pts_sig,
                         "ema_touch_audit": sig.get("ema_touch_audit"),
+                        "dynamic_e8_at_entry": sig.get("dynamic_e8_at_entry"),
                         "dynamic_e8_closed": (getattr(self, "_proto_ema_audit", None) or {}).get("e8_closed"),
                         "spot_target_level": round(spot_entry + tgt_pts_sig, 2)
                         if is_long
@@ -8925,77 +8969,89 @@ class QuantTerminalBackend:
                                 apply_bar = True
                                 use_bar = bar15
                         from analyst.ema8_prototype_cfg_overlay_8510 import candle_trail_enabled
+                        from analyst.ema8_prototype_risk_regime_8510 import be_lock_exit_hit, read_risk_overlay
 
-                        trail_on = candle_trail_enabled(self.scanner_cfg)
-                        tick15 = proto15m_exit_tick(
+                        risk_ov = read_risk_overlay(self.scanner_cfg)
+                        if be_lock_exit_hit(
                             is_long=is_long_spot,
-                            entry=entry,
-                            ltp=ltp,
-                            spot_entry=spot_ent,
+                            entry_spot=spot_ent,
                             spot_idx=spot_idx,
-                            profit_40_locked=bool(int(p.get("profit_40_locked") or 0)),
-                            spot_40_reached=bool(int(p.get("spot_40_reached") or 0)),
-                            option_40_reached=bool(int(p.get("option_40_reached") or 0)),
                             spot_mfe_pts=float(p.get("spot_mfe_pts") or 0.0),
-                            option_mfe_pts=float(p.get("option_mfe_pts") or 0.0),
-                            highest_ltp=highest_ltp,
-                            tsl_spot=float(p["tsl_spot"]) if p.get("tsl_spot") not in (None, "") else None,
-                            tsl_source=str(p.get("tsl_source") or ""),
-                            bar=use_bar,
-                            apply_bar=apply_bar and trail_on,
-                            enable_candle_trail=trail_on,
-                        )
-                        if (
-                            tick15.profit_40_locked
-                            and not bool(int(p.get("profit_40_locked") or 0))
-                            and bar15
-                            and not apply_bar
+                            overlay=risk_ov,
                         ):
+                            should_close = True
+                            exit_reason = "BE_LOCK_HIT"
+                        trail_on = candle_trail_enabled(self.scanner_cfg)
+                        if not should_close:
                             tick15 = proto15m_exit_tick(
                                 is_long=is_long_spot,
                                 entry=entry,
                                 ltp=ltp,
                                 spot_entry=spot_ent,
                                 spot_idx=spot_idx,
-                                profit_40_locked=tick15.profit_40_locked,
-                                spot_40_reached=tick15.spot_40_reached,
-                                option_40_reached=tick15.option_40_reached,
-                                spot_mfe_pts=tick15.spot_mfe_pts,
-                                option_mfe_pts=tick15.option_mfe_pts,
-                                highest_ltp=tick15.highest_ltp,
-                                tsl_spot=tick15.tsl_spot,
-                                tsl_source=tick15.tsl_source,
-                                bar=bar15,
-                                apply_bar=trail_on,
+                                profit_40_locked=bool(int(p.get("profit_40_locked") or 0)),
+                                spot_40_reached=bool(int(p.get("spot_40_reached") or 0)),
+                                option_40_reached=bool(int(p.get("option_40_reached") or 0)),
+                                spot_mfe_pts=float(p.get("spot_mfe_pts") or 0.0),
+                                option_mfe_pts=float(p.get("option_mfe_pts") or 0.0),
+                                highest_ltp=highest_ltp,
+                                tsl_spot=float(p["tsl_spot"]) if p.get("tsl_spot") not in (None, "") else None,
+                                tsl_source=str(p.get("tsl_source") or ""),
+                                bar=use_bar,
+                                apply_bar=apply_bar and trail_on,
                                 enable_candle_trail=trail_on,
                             )
-                        if tick15.tsl_bar_ts and pid:
-                            self._proto15m_tsl_bar_ts[pid] = int(tick15.tsl_bar_ts)
-                        p["proto_exit_status"] = proto15m_status_line(tick15)
-                        p["proto_tsl_text"] = proto15m_status_line(tick15)
-                        cur.execute(
-                            """
-                            UPDATE positions SET highest_ltp=?, spot_mfe_pts=?, option_mfe_pts=?,
-                            profit_40_locked=?, spot_40_reached=?, option_40_reached=?,
-                            tsl_spot=?, tsl_source=?, tsl_bar_ts=?
-                            WHERE position_id=?
-                            """,
-                            (
-                                tick15.highest_ltp,
-                                tick15.spot_mfe_pts,
-                                tick15.option_mfe_pts,
-                                1 if tick15.profit_40_locked else 0,
-                                1 if tick15.spot_40_reached else 0,
-                                1 if tick15.option_40_reached else 0,
-                                tick15.tsl_spot,
-                                tick15.tsl_source or "",
-                                int(tick15.tsl_bar_ts or 0),
-                                pid,
-                            ),
-                        )
-                        if tick15.should_close:
-                            should_close = True
-                            exit_reason = tick15.exit_reason or "PROTO15M_EXIT"
+                            if (
+                                tick15.profit_40_locked
+                                and not bool(int(p.get("profit_40_locked") or 0))
+                                and bar15
+                                and not apply_bar
+                            ):
+                                tick15 = proto15m_exit_tick(
+                                    is_long=is_long_spot,
+                                    entry=entry,
+                                    ltp=ltp,
+                                    spot_entry=spot_ent,
+                                    spot_idx=spot_idx,
+                                    profit_40_locked=tick15.profit_40_locked,
+                                    spot_40_reached=tick15.spot_40_reached,
+                                    option_40_reached=tick15.option_40_reached,
+                                    spot_mfe_pts=tick15.spot_mfe_pts,
+                                    option_mfe_pts=tick15.option_mfe_pts,
+                                    highest_ltp=tick15.highest_ltp,
+                                    tsl_spot=tick15.tsl_spot,
+                                    tsl_source=tick15.tsl_source,
+                                    bar=bar15,
+                                    apply_bar=trail_on,
+                                    enable_candle_trail=trail_on,
+                                )
+                            if tick15.tsl_bar_ts and pid:
+                                self._proto15m_tsl_bar_ts[pid] = int(tick15.tsl_bar_ts)
+                            p["proto_exit_status"] = proto15m_status_line(tick15)
+                            p["proto_tsl_text"] = proto15m_status_line(tick15)
+                            cur.execute(
+                                """
+                                UPDATE positions SET highest_ltp=?, spot_mfe_pts=?, option_mfe_pts=?,
+                                profit_40_locked=?, spot_40_reached=?, option_40_reached=?,
+                                tsl_spot=?, tsl_source=?, tsl_bar_ts=?
+                                WHERE position_id=?
+                                """,
+                                (
+                                    tick15.highest_ltp,
+                                    tick15.spot_mfe_pts,
+                                    tick15.option_mfe_pts,
+                                    1 if tick15.profit_40_locked else 0,
+                                    1 if tick15.spot_40_reached else 0,
+                                    1 if tick15.option_40_reached else 0,
+                                    tick15.tsl_spot,
+                                    tick15.tsl_source or "",
+                                    int(tick15.tsl_bar_ts or 0),
+                                    pid,
+                                ),
+                            )
+                            if tick15.should_close:
+                                should_close = True
+                                exit_reason = tick15.exit_reason or "PROTO15M_EXIT"
                     elif spot_ent > 0 and spot_tgt > 0 and spot_sl > 0:
                         use_rev_trail = sid_pos.startswith("CROSSOVER") and bool(
                             int(p.get("reversal_candle_trail") or 0)
@@ -10185,6 +10241,41 @@ class QuantTerminalBackend:
                     reason=f"Stop-loss on {direction}: no re-entry on this side until the opposite side is armed",
                     position_id=pos_id,
                 )
+            try:
+                from analyst.ema8_prototype_risk_regime_8510 import ChopBoxTracker, read_risk_overlay
+
+                if not hasattr(self, "_proto_chop_tracker"):
+                    self._proto_chop_tracker = ChopBoxTracker()
+                overlay = read_risk_overlay(self.scanner_cfg)
+                spot_ent = float(pos.get("spot_entry") or 0.0)
+                spot_x = float(spot_exit if spot_exit is not None else pos.get("spot_exit") or 0.0)
+                e8_ent = 0.0
+                try:
+                    with sqlite3.connect(self.ledger_db) as conn:
+                        row = conn.execute(
+                            """
+                            SELECT dynamic_8ema FROM ema8_prototype_log
+                            WHERE position_id=? AND upper(event) LIKE '%ENTRY%'
+                            ORDER BY id DESC LIMIT 1
+                            """,
+                            (pos_id,),
+                        ).fetchone()
+                    if row and row[0] is not None:
+                        e8_ent = float(row[0])
+                except Exception:
+                    pass
+                if spot_ent > 0 and spot_x > 0 and e8_ent > 0:
+                    is_long_p = "LONG" in strat_id
+                    pnl_pts = (spot_x - spot_ent) if is_long_p else (spot_ent - spot_x)
+                    self._proto_chop_tracker.on_session_day(now_dt.strftime("%Y-%m-%d"))
+                    self._proto_chop_tracker.on_trade_closed(
+                        pnl_pts,
+                        e8_ent,
+                        enabled=bool(overlay.get("chop_box_cooldown_enabled", True)),
+                        range_pts=float(overlay.get("chop_box_range_pts") or 15.0),
+                    )
+            except Exception as chop_exc:
+                log.debug("proto chop tracker on close: %s", chop_exc)
             self._save_ema8_prototype_state()
 
         log.info("Position %s exited via %s @ ₹%.2f (Net PnL: ₹%.2f)", pos_id, exit_reason, exit_price, net)

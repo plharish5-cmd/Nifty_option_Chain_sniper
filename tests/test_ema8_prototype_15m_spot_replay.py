@@ -71,6 +71,74 @@ def test_cli_main_smoke_if_market_db():
 DEC_WINDOW = ["2026-12-03", "2026-12-04", "2026-12-07", "2026-12-08"]
 
 
+def test_entry_cutoff_1430_blocks_late_entries():
+    from analyst.ema8_prototype_risk_regime_8510 import entry_cutoff_blocks
+
+    ov = {"cutoff_enabled": True, "cutoff_hhmm": "14:30"}
+    assert entry_cutoff_blocks("14:29", ov) is False
+    assert entry_cutoff_blocks("14:30", ov) is True
+    assert entry_cutoff_blocks("15:00:30", ov) is True
+
+
+def test_chop_box_cooldown_two_losses_tight_ema():
+    from analyst.ema8_prototype_risk_regime_8510 import ChopBoxTracker
+
+    t = ChopBoxTracker()
+    t.on_session_day("2026-12-03")
+    t.on_trade_closed(-10, 25700.0, enabled=True, range_pts=15.0)
+    t.on_trade_closed(-8, 25705.0, enabled=True, range_pts=15.0)
+    assert t.blocks_entry(25708.0, enabled=True, range_pts=15.0) is True
+    assert t.blocks_entry(25725.0, enabled=True, range_pts=15.0) is False
+
+
+def test_be_lock_effective_stop_long():
+    from analyst.ema8_prototype_risk_regime_8510 import effective_stop_spot
+
+    ov = {"be_lock_trigger_pts": 25.0, "be_lock_offset_pts": 3.0}
+    stop = effective_stop_spot(is_long=True, entry_spot=100.0, sl_pts=40.0, mfe_pts=26.0, overlay=ov)
+    assert stop == 103.0
+    stop0 = effective_stop_spot(is_long=True, entry_spot=100.0, sl_pts=40.0, mfe_pts=10.0, overlay=ov)
+    assert stop0 == 60.0
+
+
+def test_be_lock_intrabar_1m_exit():
+    import pandas as pd
+
+    from analyst.prototype_spot_exit_sim_8510 import simulate_prototype_spot_exit
+
+    entry_spot = 100.0
+    entry_ts = 1_700_000_000
+    bars = [{"day": "2026-12-03", "hm": "10:00", "ts": entry_ts}]
+    day_1m = pd.DataFrame(
+        [
+            {
+                "ts": entry_ts + 60,
+                "hm": "10:01",
+                "day": "2026-12-03",
+                "open": 126.0,
+                "high": 127.0,
+                "low": 102.5,
+                "close": 103.0,
+            },
+        ]
+    )
+    res = simulate_prototype_spot_exit(
+        bars,
+        0,
+        entry_spot,
+        is_long=True,
+        sl_pts=40.0,
+        tgt_pts=40.0,
+        exit_on_opposite_close=False,
+        day_1m=day_1m,
+        entry_ts=entry_ts,
+        be_lock_trigger_pts=25.0,
+        be_lock_offset_pts=3.0,
+    )
+    assert res.get("exit_reason") == "BE_LOCK_HIT"
+    assert float(res.get("st_pnl_pts")) == 3.0
+
+
 def test_spot_replay_api_fixed_40_dec_window():
     market = ROOT / "ict_smc_app/backend/data/ict_smc.sqlite3"
     if not market.exists():
@@ -83,6 +151,7 @@ def test_spot_replay_api_fixed_40_dec_window():
         source="local",
         market_db=market,
         compare_dhan=False,
+        risk_body={"cutoff_enabled": False, "chop_box_cooldown_enabled": False},
     )
     assert res.get("ok") is True
     assert len(res.get("trades") or []) == 26
@@ -97,7 +166,13 @@ def test_post_api_replay_ema8_prototype_spot():
     from analyst.ema8_prototype_spot_replay_api_8510 import run_ema8_prototype_spot_replay_request
 
     data = run_ema8_prototype_spot_replay_request(
-        {"dates": DEC_WINDOW, "mode": "fixed_40", "source": "local"}
+        {
+            "dates": DEC_WINDOW,
+            "mode": "fixed_40",
+            "source": "local",
+            "cutoff_enabled": False,
+            "chop_box_cooldown_enabled": False,
+        }
     )
     assert data.get("ok") is True
     assert len(data.get("trades") or []) == 26
@@ -121,7 +196,13 @@ def test_post_api_replay_ema8_prototype_spot():
 
     r = TestClient(mini).post(
         "/api/replay/ema8_prototype_spot",
-        json={"dates": DEC_WINDOW, "mode": "fixed_40", "source": "local"},
+        json={
+            "dates": DEC_WINDOW,
+            "mode": "fixed_40",
+            "source": "local",
+            "cutoff_enabled": False,
+            "chop_box_cooldown_enabled": False,
+        },
     )
     assert r.status_code == 200, r.text
     wire = r.json()

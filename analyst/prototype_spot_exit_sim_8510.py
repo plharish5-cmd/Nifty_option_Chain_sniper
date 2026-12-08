@@ -20,6 +20,8 @@ def simulate_prototype_spot_exit(
     trail_after_target: bool = False,
     trail_trigger_pts: Optional[float] = None,
     trail_move_to_breakeven: bool = True,
+    be_lock_trigger_pts: float = 0.0,
+    be_lock_offset_pts: float = 3.0,
 ) -> Dict[str, Any]:
     """
     exit_on_opposite_close=False gives the same 1-minute walk without rule 4,
@@ -73,6 +75,13 @@ def simulate_prototype_spot_exit(
         _cur15_key: Optional[int] = None
         _cur15_lo = float("inf")
         _cur15_hi = float("-inf")
+        from analyst.ema8_prototype_risk_regime_8510 import effective_stop_spot
+
+        _overlay = {
+            "be_lock_trigger_pts": float(be_lock_trigger_pts or 0.0),
+            "be_lock_offset_pts": float(be_lock_offset_pts or 3.0),
+        }
+        mfe_run = 0.0
 
         for _, row in candles.iterrows():
             m_ts = int(row["ts"])
@@ -126,14 +135,26 @@ def simulate_prototype_spot_exit(
                     "is_ambiguous": False,
                 }
 
+            mfe_run = max(
+                mfe_run,
+                (m_hi - entry_spot) if is_long else (entry_spot - m_lo),
+            )
+            eff_stop = effective_stop_spot(
+                is_long=is_long,
+                entry_spot=entry_spot,
+                sl_pts=sl_pts,
+                mfe_pts=mfe_run,
+                overlay=_overlay,
+            )
+
             if not trail_after_target:
                 # 2. Ambiguous candle: touched both target and stop on single 1m candle
                 is_amb = False
                 if is_long:
-                    if m_hi >= target_spot and m_lo <= stop_spot:
+                    if m_hi >= target_spot and m_lo <= eff_stop:
                         is_amb = True
                 else:
-                    if m_lo <= target_spot and m_hi >= stop_spot:
+                    if m_lo <= target_spot and m_hi >= eff_stop:
                         is_amb = True
 
                 if is_amb:
@@ -152,14 +173,23 @@ def simulate_prototype_spot_exit(
                         "is_ambiguous": True,
                     }
 
-                # 3. Stop check on 1m candle
-                if (is_long and m_lo <= stop_spot) or (not is_long and m_hi >= stop_spot):
+                # 3. Stop check on 1m candle (incl. BE lock when MFE trigger hit)
+                if (is_long and m_lo <= eff_stop) or (not is_long and m_hi >= eff_stop):
+                    fill = min(eff_stop, m_o) if is_long else max(eff_stop, m_o)
+                    pnl_at_stop = round((fill - entry_spot) if is_long else (entry_spot - fill), 2)
+                    reason = "SPOT_SL_HIT"
+                    if (
+                        be_lock_trigger_pts > 0
+                        and mfe_run >= be_lock_trigger_pts
+                        and abs(eff_stop - (entry_spot + be_lock_offset_pts if is_long else entry_spot - be_lock_offset_pts)) < 0.05
+                    ):
+                        reason = "BE_LOCK_HIT"
                     return {
-                        "st_pnl_pts": -sl_pts,
-                        "fx_pnl_pts": -sl_pts,
-                        "exit_spot": stop_spot,
-                        "exit_reason": "SPOT_SL_HIT",
-                        "trail_steps": [f"SL {int(sl_pts)}", f"SL hit {stop_spot:.1f}"],
+                        "st_pnl_pts": pnl_at_stop if reason == "BE_LOCK_HIT" else -sl_pts,
+                        "fx_pnl_pts": pnl_at_stop if reason == "BE_LOCK_HIT" else -sl_pts,
+                        "exit_spot": round(fill, 2),
+                        "exit_reason": reason,
+                        "trail_steps": [f"SL {int(sl_pts)}", f"SL hit {fill:.1f}"],
                         "mfe_pts": 0.0,
                         "entry_day": entry_day,
                         "entry_hm": entry_hm,
