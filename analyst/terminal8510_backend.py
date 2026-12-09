@@ -6891,10 +6891,11 @@ class QuantTerminalBackend:
 
     def get_ema8_prototype_filter_config(self) -> Dict[str, Any]:
         from analyst.ema8_prototype_8510 import load_ema8_prototype_cfg, normalize_arm_mode
-        from analyst.ema8_prototype_cfg_overlay_8510 import read_risk_overlay
+        from analyst.ema8_prototype_cfg_overlay_8510 import read_risk_overlay, read_structural_overlay
 
         c = load_ema8_prototype_cfg(self.scanner_cfg)
         risk = read_risk_overlay(self.scanner_cfg)
+        structural = read_structural_overlay(self.scanner_cfg)
         from analyst.real_daily_stop_8510 import real_stop_telemetry
 
         out = {
@@ -6928,6 +6929,10 @@ class QuantTerminalBackend:
             "chop_box_range_pts": float(c.get("chop_box_range_pts") or 15.0),
             "be_lock_trigger_pts": float(c.get("be_lock_trigger_pts") or 0.0),
             "be_lock_offset_pts": float(c.get("be_lock_offset_pts") or 3.0),
+            "htf_1h_trend_gate_enabled": bool(
+                structural.get("htf_1h_trend_gate_enabled", True)
+            ),
+            "min_ribbon_sep_pts": float(structural.get("min_ribbon_sep_pts") or 4.0),
             "oi_filters": dict(c.get("oi_filters") or {}),
         }
         out.update(real_stop_telemetry(self, "ema8_prototype"))
@@ -6963,6 +6968,8 @@ class QuantTerminalBackend:
             "chop_box_range_pts",
             "be_lock_trigger_pts",
             "be_lock_offset_pts",
+            "htf_1h_trend_gate_enabled",
+            "min_ribbon_sep_pts",
             "oi_filters",
         }
         block = self.scanner_cfg.setdefault("ema8_prototype", {})
@@ -6983,6 +6990,7 @@ class QuantTerminalBackend:
                 "reentry_after_stop_loss",
                 "cutoff_enabled",
                 "chop_box_cooldown_enabled",
+                "htf_1h_trend_gate_enabled",
             ):
                 block[k] = v is True or str(v).lower() in ("true", "1", "on", "yes")
             elif k == "execution_mode":
@@ -6995,6 +7003,7 @@ class QuantTerminalBackend:
                 "chop_box_range_pts",
                 "be_lock_trigger_pts",
                 "be_lock_offset_pts",
+                "min_ribbon_sep_pts",
             ):
                 block[k] = float(v)
             elif k == "cutoff_hhmm":
@@ -8232,6 +8241,38 @@ class QuantTerminalBackend:
                         if sid_u.startswith("EMA8_PROTOTYPE_1HR")
                         else LANE_PROTOTYPE
                     )
+                if (
+                    sid_u.startswith("EMA8_PROTOTYPE")
+                    and not sid_u.startswith("EMA8_PROTOTYPE_1HR")
+                ):
+                    try:
+                        from analyst.ema8_prototype_live_structural_8510 import (
+                            check_live_structural_entry,
+                        )
+                        from analyst.trade_decision_audit_8510 import record_trade_decision
+
+                        ok_struct, rcode, det = check_live_structural_entry(self, sig)
+                        if not ok_struct:
+                            record_trade_decision(
+                                self,
+                                event_type="ENTRY_BLOCKED",
+                                reason_code=rcode,
+                                detail=det,
+                                lane="prototype",
+                                context={
+                                    "strategy_id": strat_id,
+                                    "setup_name": str(sig.get("setup_name") or ""),
+                                },
+                            )
+                            self._record_ema_entry_decision(sig, "BLOCKED", f"{rcode}: {det}")
+                            log.info(
+                                "[STRUCTURAL] %s blocked — %s",
+                                sig.get("setup_name"),
+                                det,
+                            )
+                            continue
+                    except Exception as exc:
+                        log.warning("Structural gate skipped (%s)", type(exc).__name__)
                 if sid_u.startswith("CROSSOVER"):
                     try:
                         from analyst.proto_oi_filters_8510 import board_reads_from_board, oi_switch_block

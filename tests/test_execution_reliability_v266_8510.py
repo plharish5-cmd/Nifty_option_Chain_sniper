@@ -448,3 +448,127 @@ def test_dhan_renew_under_4h_persists_without_attribute_error(monkeypatch, tmp_p
 
     assert res["action"] == "refreshed_via_RenewToken"
     assert saved == ["ROTATED_ACCESS_TOKEN_XYZ"]
+
+
+def test_dhan_profile_200_unparseable_ignores_jwt_for_renew(monkeypatch):
+    import base64
+    import json
+
+    from analyst.dhan_token_manager_8510 import ensure_dhan_token_healthy
+
+    renew_called = {"n": 0}
+    exp_past = int(time.time()) + 3600  # JWT ~1h — would renew if misused on HTTP 200
+    payload = base64.urlsafe_b64encode(json.dumps({"exp": exp_past}).encode()).decode().rstrip("=")
+    tok = f"hdr.{payload}.sig"
+
+    class _Broker:
+        access_token = tok
+
+        def is_configured(self):
+            return True
+
+        def _headers(self):
+            return {"access-token": tok, "client-id": "111"}
+
+    async def _profile(*_a, **_k):
+        return ({"tokenValidity": "not-a-date", "dataPlan": "Active"}, 200, "")
+
+    async def _renew(*_a, **_k):
+        renew_called["n"] += 1
+        return "SHOULD_NOT_USE"
+
+    monkeypatch.setattr("analyst.dhan_token_manager_8510._get_profile", _profile)
+    monkeypatch.setattr("analyst.dhan_token_manager_8510._renew_token", _renew)
+    monkeypatch.setenv("DHAN_ACCESS_TOKEN", tok)
+
+    res = asyncio.run(ensure_dhan_token_healthy(types.SimpleNamespace(broker=_Broker())))
+
+    assert res["action"] == "profile_ok"
+    assert renew_called["n"] == 0
+
+
+def test_merge_structural_overlay_defaults():
+    sc = {"ema8_prototype": {"enabled": True}}
+    merge_ema8_prototype_desk_defaults(sc)
+    assert sc["ema8_prototype"]["htf_1h_trend_gate_enabled"] is True
+    assert sc["ema8_prototype"]["min_ribbon_sep_pts"] == 4.0
+
+
+def test_live_structural_blocks_ribbon_and_audits(tmp_path, monkeypatch):
+    from analyst.ema8_prototype_live_structural_8510 import check_live_structural_entry
+    from analyst.test_live_exit_orders_8510 import FakeBroker, make_test_backend
+    from analyst.trade_decision_audit_8510 import read_trade_decisions, record_trade_decision
+
+    b = make_test_backend(tmp_path, FakeBroker(configured=False))
+    b.scanner_cfg = {
+        "ema8_prototype": {
+            "htf_1h_trend_gate_enabled": False,
+            "min_ribbon_sep_pts": 4.0,
+        }
+    }
+
+    class _Ctx:
+        bars = [{"ts": 100, "e4": 25000.0, "e8": 24998.0, "close": 25001.0}]
+        df_15m = None
+
+        def last_closed_1h_before(self, _ts):
+            return None
+
+    monkeypatch.setattr(
+        "analyst.ema8_prototype_live_structural_8510.get_session_structural_ctx",
+        lambda _backend, session_day=None: _Ctx(),
+    )
+    monkeypatch.setattr(
+        "analyst.ema8_prototype_8510.current_nse_15m_open_ts",
+        lambda now=None: 100,
+    )
+
+    sig = {"strategy_id": "EMA8_PROTOTYPE_LONG", "direction": "LONG", "entry_bar_open_ts": 100}
+    ok, code, det = check_live_structural_entry(b, sig)
+    assert ok is False
+    assert code == "SKIPPED:RIBBON_SEP"
+
+    record_trade_decision(
+        b,
+        event_type="ENTRY_BLOCKED",
+        reason_code=code,
+        detail=det,
+        lane="prototype",
+    )
+    rows = read_trade_decisions(b.ledger_db, limit=5)
+    assert rows[-1]["reason_code"] == "SKIPPED:RIBBON_SEP"
+    assert rows[-1]["event_type"] == "ENTRY_BLOCKED"
+
+
+def test_live_structural_blocks_htf_1h_gate(tmp_path, monkeypatch):
+    from analyst.ema8_prototype_live_structural_8510 import check_live_structural_entry
+    from analyst.test_live_exit_orders_8510 import FakeBroker, make_test_backend
+
+    b = make_test_backend(tmp_path, FakeBroker(configured=False))
+    b.scanner_cfg = {
+        "ema8_prototype": {
+            "htf_1h_trend_gate_enabled": True,
+            "min_ribbon_sep_pts": 0.0,
+        }
+    }
+
+    class _Ctx:
+        bars = [{"ts": 100, "e4": 25010.0, "e8": 25000.0, "close": 25005.0}]
+        df_15m = None
+
+        def last_closed_1h_before(self, _ts):
+            return {"close": 24900.0, "e4": 24950.0, "e8": 24980.0}
+
+    monkeypatch.setattr(
+        "analyst.ema8_prototype_live_structural_8510.get_session_structural_ctx",
+        lambda _backend, session_day=None: _Ctx(),
+    )
+    monkeypatch.setattr(
+        "analyst.ema8_prototype_8510.current_nse_15m_open_ts",
+        lambda now=None: 100,
+    )
+
+    sig = {"strategy_id": "EMA8_PROTOTYPE_LONG", "direction": "LONG", "entry_bar_open_ts": 100}
+    ok, code, _det = check_live_structural_entry(b, sig)
+    assert ok is False
+    assert code == "SKIPPED:HTF_1H_GATE"

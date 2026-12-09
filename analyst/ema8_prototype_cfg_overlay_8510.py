@@ -15,6 +15,23 @@ RISK_OVERLAY_DEFAULTS: Dict[str, Any] = {
     "be_lock_offset_pts": 3.0,
 }
 
+STRUCTURAL_OVERLAY_DEFAULTS: Dict[str, Any] = {
+    "htf_1h_trend_gate_enabled": True,
+    "min_ribbon_sep_pts": 4.0,
+}
+
+
+def read_structural_overlay(scanner_cfg: Dict[str, Any]) -> Dict[str, Any]:
+    block = scanner_cfg.get("ema8_prototype") if isinstance(scanner_cfg.get("ema8_prototype"), dict) else {}
+    if not isinstance(block, dict):
+        block = {}
+    out = dict(STRUCTURAL_OVERLAY_DEFAULTS)
+    if "htf_1h_trend_gate_enabled" in block:
+        out["htf_1h_trend_gate_enabled"] = bool(block["htf_1h_trend_gate_enabled"])
+    if "min_ribbon_sep_pts" in block:
+        out["min_ribbon_sep_pts"] = float(block["min_ribbon_sep_pts"])
+    return out
+
 
 def merge_risk_overlay_fields(block: Dict[str, Any], updates: Dict[str, Any]) -> None:
     for k in RISK_OVERLAY_DEFAULTS:
@@ -56,6 +73,9 @@ def merge_ema8_prototype_desk_defaults(scanner_cfg: Dict[str, Any]) -> None:
             block[k] = v
     if "strict_8600_bridge_enforcement" not in block:
         block["strict_8600_bridge_enforcement"] = False
+    for k, v in STRUCTURAL_OVERLAY_DEFAULTS.items():
+        if k not in block:
+            block[k] = v
 
 
 def normalize_trailing_mode(cfg: Dict[str, Any]) -> str:

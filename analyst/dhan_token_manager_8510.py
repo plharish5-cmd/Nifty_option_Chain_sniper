@@ -180,9 +180,9 @@ async def ensure_dhan_token_healthy(backend: Any) -> Dict[str, Any]:
     body, status, raw = await _get_profile(broker)
     profile_hrs = hours_until_token_validity(body) if status == 200 else None
     jwt_hrs = _hours_to_expiry_jwt(tok)
-    hours = profile_hrs if profile_hrs is not None else jwt_hrs
-    out["hours_to_expiry"] = hours
+    out["hours_to_expiry"] = profile_hrs if profile_hrs is not None else jwt_hrs
     out["profile_hours_to_expiry"] = profile_hrs
+    out["jwt_hours_to_expiry"] = jwt_hrs
 
     pdata = _profile_data(body)
     out["data_plan"] = pdata.get("dataPlan")
@@ -191,6 +191,8 @@ async def ensure_dhan_token_healthy(backend: Any) -> Dict[str, Any]:
     need_refresh = False
 
     if status == 200:
+        # On HTTP 200, never use JWT exp alone to force RenewToken — trust profile or fail-open.
+        hours = profile_hrs
         if hours is None:
             log.debug(
                 "Dhan profile HTTP 200 — tokenValidity unparseable; treating token as healthy (no RenewToken)"
@@ -208,8 +210,10 @@ async def ensure_dhan_token_healthy(backend: Any) -> Dict[str, Any]:
             out["warn"] = "token expired per profile/JWT"
     elif _is_auth_failure(status, raw):
         need_refresh = True
+        hours = profile_hrs if profile_hrs is not None else jwt_hrs
         out["warn"] = f"profile auth failure HTTP {status}"
     else:
+        hours = profile_hrs if profile_hrs is not None else jwt_hrs
         out["warn"] = f"unexpected profile HTTP {status}"
         if hours is not None and hours <= EXPIRY_WARN_HOURS:
             need_refresh = True

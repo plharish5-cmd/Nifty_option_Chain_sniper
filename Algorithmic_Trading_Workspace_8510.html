@@ -2549,6 +2549,8 @@ input[type=checkbox],input[type=radio] { min-width:14px; min-height:14px; }
                                 <span class="filter-group-title">Risk / regime</span>
                                 <label><input type="checkbox" id="protoCutoffOn"> 14:30 Cutoff (OFF)</label>
                                 <label><input type="checkbox" id="protoChopBoxOn"> Chop-Box Cooldown 15p (OFF)</label>
+                                <label><input type="checkbox" id="protoHtf1hGateOn" checked> 1H Trend Gate (ON)</label>
+                                <label><input type="checkbox" id="protoRibbonSep4On" checked> 4/8 Ribbon ≥ 4 pts (ON)</label>
                                 <label style="margin-left:8px;">BE Lock</label>
                                 <select id="protoBeLockPts" style="min-width:88px;">
                                     <option value="0" selected>OFF</option>
@@ -3310,6 +3312,8 @@ input[type=checkbox],input[type=radio] { min-width:14px; min-height:14px; }
                 <div style="display:flex; flex-wrap:wrap; gap:12px; align-items:center; margin-bottom:10px; font-size:11px;">
                     <label><input type="checkbox" id="protoSpotCutoffOn"> 14:30 Cutoff (OFF)</label>
                     <label><input type="checkbox" id="protoSpotChopOn"> Chop-Box 15p (OFF)</label>
+                    <label><input type="checkbox" id="protoSpotHtf1hGateOn" checked> 1H Trend Gate (ON)</label>
+                    <label><input type="checkbox" id="protoSpotRibbonSep4On" checked> 4/8 Ribbon ≥ 4 pts (ON)</label>
                     <label>BE Lock <select id="protoSpotBeLock"><option value="0" selected>OFF</option><option value="25">+25</option><option value="30">+30</option></select></label>
                 </div>
                 <div id="protoSpotReplayAudit" style="font-size:11px; font-family:var(--font-mono); color:#94a3b8; margin-bottom:12px; line-height:1.55;"></div>
@@ -7107,6 +7111,14 @@ input[type=checkbox],input[type=radio] { min-width:14px; min-height:14px; }
                 const sel = document.getElementById("protoBeLockPts");
                 if (sel) sel.value = String(cfg.be_lock_trigger_pts || 0);
             }
+            if ("htf_1h_trend_gate_enabled" in cfg) {
+                const el = document.getElementById("protoHtf1hGateOn");
+                if (el) el.checked = cfg.htf_1h_trend_gate_enabled === true;
+            }
+            if ("min_ribbon_sep_pts" in cfg) {
+                const el = document.getElementById("protoRibbonSep4On");
+                if (el) el.checked = Number(cfg.min_ribbon_sep_pts || 0) >= 4.0;
+            }
             const oi = cfg.oi_filters;
             if (oi && typeof oi === 'object' && !oiUiLocked("proto")) {
                 if ('mode' in oi) {
@@ -7423,6 +7435,8 @@ input[type=checkbox],input[type=radio] { min-width:14px; min-height:14px; }
                     cutoff_hhmm: document.getElementById('protoCutoffOn')?.checked ? '14:30' : '',
                     chop_box_cooldown_enabled: document.getElementById('protoChopBoxOn')?.checked === true,
                     be_lock_trigger_pts: parseFloat(document.getElementById('protoBeLockPts')?.value || '0'),
+                    htf_1h_trend_gate_enabled: document.getElementById('protoHtf1hGateOn')?.checked === true,
+                    min_ribbon_sep_pts: document.getElementById('protoRibbonSep4On')?.checked ? 4.0 : 0.0,
                     oi_filters: {
                         mode: document.getElementById('protoOiModeBlock')?.checked ? 'block' : 'log_only',
                         rule: document.getElementById('protoOiRule')?.value || 'all_agree',
@@ -7439,7 +7453,7 @@ input[type=checkbox],input[type=radio] { min-width:14px; min-height:14px; }
                 saveEma8PrototypeFilters(payload).catch(() => {});
             };
             const protoOiIds = new Set(['protoOiModeLog', 'protoOiModeBlock', 'protoOiRule', 'protoOiNeutralBlock']);
-            ['protoEnabledOn', 'protoEnabledOff', 'protoExecLive', 'protoExecPaper', 'protoLiveTrade', 'protoRibbonOff', 'protoRibbonOn', 'protoEmaSepOff', 'protoEmaSepOn', 'protoStOff', 'protoStOn', 'protoAwayOff', 'protoAwayOn', 'protoSlowOff', 'protoSlowOn', 'protoReProfitOn', 'protoReProfitOff', 'protoReSlOff', 'protoReSlOn', 'protoArmCross', 'protoArmAny', 'protoTrailFixed', 'protoTrailEma', 'protoCutoffOn', 'protoChopBoxOn', 'protoBeLockPts', 'protoOiModeLog', 'protoOiModeBlock', 'protoOiRule', 'protoOiNeutralBlock'].forEach(id => {
+            ['protoEnabledOn', 'protoEnabledOff', 'protoExecLive', 'protoExecPaper', 'protoLiveTrade', 'protoRibbonOff', 'protoRibbonOn', 'protoEmaSepOff', 'protoEmaSepOn', 'protoStOff', 'protoStOn', 'protoAwayOff', 'protoAwayOn', 'protoSlowOff', 'protoSlowOn', 'protoReProfitOn', 'protoReProfitOff', 'protoReSlOff', 'protoReSlOn', 'protoArmCross', 'protoArmAny', 'protoTrailFixed', 'protoTrailEma', 'protoCutoffOn', 'protoChopBoxOn', 'protoHtf1hGateOn', 'protoRibbonSep4On', 'protoBeLockPts', 'protoOiModeLog', 'protoOiModeBlock', 'protoOiRule', 'protoOiNeutralBlock'].forEach(id => {
                 const el = document.getElementById(id);
                 if (el) el.addEventListener('change', () => {
                     if (id === 'protoLiveTrade') el.dataset.userTouched = '1';
@@ -8337,6 +8351,8 @@ input[type=checkbox],input[type=radio] { min-width:14px; min-height:14px; }
                         cutoff_hhmm: document.getElementById("protoSpotCutoffOn")?.checked ? "14:30" : "",
                         chop_box_cooldown_enabled: document.getElementById("protoSpotChopOn")?.checked === true,
                         be_lock_trigger_pts: parseFloat(document.getElementById("protoSpotBeLock")?.value || "0"),
+                        htf_1h_trend_gate_enabled: document.getElementById("protoSpotHtf1hGateOn")?.checked === true,
+                        min_ribbon_sep_pts: document.getElementById("protoSpotRibbonSep4On")?.checked ? 4.0 : 0.0,
                     }),
                 });
                 const data = await res.json();

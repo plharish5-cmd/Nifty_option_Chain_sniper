@@ -305,6 +305,7 @@ def run_spot_replay_core(
     *,
     source: str = "auto",
     compare_dhan: bool = True,
+    structural_body: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     market_db = market_db or MARKET_DB
     scanner_cfg = {"ema8_prototype": CONFIG_A.to_proto_block()}
@@ -317,6 +318,11 @@ def run_spot_replay_core(
         "session_audits": {},
         "configs": {},
     }
+
+    from analyst.ema8_prototype_live_structural_8510 import structural_spec_for_replay
+    from analyst.ema8_prototype_structural_ablation_8510 import SessionStructuralContext
+
+    structural_spec = structural_spec_for_replay(structural_body or {})
 
     session_audits: Dict[str, Any] = {}
     for day in days:
@@ -340,6 +346,9 @@ def run_spot_replay_core(
             src = str(day_audit.get("replay_data_source") or "unknown")
             _df1, df_15m, bars, day_to_1m = load_spot_frames(market_db, day, warmup_days=WARMUP_DAYS)
             proto_block = rc.to_proto_block()
+            structural_ctx = (
+                SessionStructuralContext.build(market_db, day) if structural_spec else None
+            )
             day_trades = replay_session_spot(
                 day,
                 bars,
@@ -349,6 +358,8 @@ def run_spot_replay_core(
                 market_db,
                 proto_block,
                 chop_tracker=chop_tracker,
+                structural_spec=structural_spec,
+                structural_ctx=structural_ctx,
             )
             for t in day_trades:
                 t["data_source"] = src
@@ -505,6 +516,7 @@ def execute_ema8_prototype_spot_replay_api(
         configs=configs,
         source=source,
         compare_dhan=compare_dhan,
+        structural_body=risk_body or {},
     )
     candle_audit = _candle_audit_block(report.get("session_audits") or {})
 
