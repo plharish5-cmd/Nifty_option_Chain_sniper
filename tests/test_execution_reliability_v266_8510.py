@@ -572,3 +572,38 @@ def test_live_structural_blocks_htf_1h_gate(tmp_path, monkeypatch):
     ok, code, _det = check_live_structural_entry(b, sig)
     assert ok is False
     assert code == "SKIPPED:HTF_1H_GATE"
+
+
+def test_live_structural_allows_config4_aligned_entry(tmp_path, monkeypatch):
+    from analyst.ema8_prototype_live_structural_8510 import check_live_structural_entry
+    from analyst.test_live_exit_orders_8510 import FakeBroker, make_test_backend
+
+    b = make_test_backend(tmp_path, FakeBroker(configured=False))
+    b.scanner_cfg = {
+        "ema8_prototype": {
+            "htf_1h_trend_gate_enabled": True,
+            "min_ribbon_sep_pts": 4.0,
+        }
+    }
+
+    class _Ctx:
+        bars = [{"ts": 100, "e4": 25010.0, "e8": 25000.0, "close": 25005.0}]
+        df_15m = None
+
+        def last_closed_1h_before(self, _ts):
+            return {"close": 25100.0, "e4": 25090.0, "e8": 25080.0}
+
+    monkeypatch.setattr(
+        "analyst.ema8_prototype_live_structural_8510.get_session_structural_ctx",
+        lambda _backend, session_day=None: _Ctx(),
+    )
+    monkeypatch.setattr(
+        "analyst.ema8_prototype_8510.current_nse_15m_open_ts",
+        lambda now=None: 100,
+    )
+
+    sig = {"strategy_id": "EMA8_PROTOTYPE_LONG", "direction": "LONG", "entry_bar_open_ts": 100}
+    ok, code, det = check_live_structural_entry(b, sig)
+    assert ok is True
+    assert code == ""
+    assert det == ""

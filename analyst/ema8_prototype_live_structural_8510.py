@@ -85,6 +85,26 @@ def check_live_structural_entry(
     if not bar:
         return True, "", ""
 
+    from analyst.ema8_prototype_structural_ablation_8510 import (
+        StructuralSpec,
+        structural_entry_allowed,
+    )
+
+    spec = StructuralSpec(
+        4,
+        "(4) HTF + Ribbon >= 4.0",
+        htf_1h_gate=htf_on,
+        ribbon_min_pts=min_rib if min_rib > 0 else 0.0,
+    )
+    if structural_entry_allowed(
+        spec,
+        is_long=is_long,
+        bar=bar,
+        ctx=ctx,
+        session_losses=0,
+    ):
+        return True, "", ""
+
     if min_rib > 0:
         sep = abs(float(bar.get("e4") or 0) - float(bar.get("e8") or 0))
         if sep < min_rib:
@@ -113,7 +133,7 @@ def check_live_structural_entry(
                 f"PE blocked: 1H close {c:.1f} / 4EMA {e4:.1f} / 8EMA {e8:.1f}",
             )
 
-    return True, "", ""
+    return False, "SKIPPED:HTF_1H_GATE", "structural filter blocked entry"
 
 
 def structural_spec_for_replay(body: Dict[str, Any]) -> Optional[Any]:
