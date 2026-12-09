@@ -170,6 +170,13 @@ async def startup_event():
         except Exception as e:
             log.warning("⚠ Dhan connection check exception on startup: %s", e)
 
+    try:
+        recovered = await backend.recover_paper_exit_pending_positions()
+        if recovered:
+            log.info("Startup: finalized %d stuck PAPER EXIT_PENDING row(s)", recovered)
+    except Exception as exc:
+        log.warning("Startup paper EXIT_PENDING recovery failed: %s", exc)
+
     app.state.telemetry_refresh_task = asyncio.create_task(backend.start_telemetry_refresh_worker())
     app.state.ema_live_cross_task = asyncio.create_task(backend.start_ema_live_cross_worker())
     app.state.spot_keepalive_task = asyncio.create_task(backend.start_spot_keepalive_worker())

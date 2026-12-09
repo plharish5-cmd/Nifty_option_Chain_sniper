@@ -51,6 +51,64 @@ def position_locked_security_id(p: Dict[str, Any]) -> str:
     return ""
 
 
+def paper_exit_trigger_price(pos: Dict[str, Any], exit_reason: str = "") -> Optional[float]:
+    """Conservative exit reference from the trigger that fired (target / SL rows)."""
+    r = str(exit_reason or pos.get("exit_reason") or "").upper()
+    if "TARGET" in r or "TGT" in r:
+        tp = float(pos.get("target_price") or 0.0)
+        return tp if tp > 0 else None
+    if "SL" in r or "STOP" in r or "TRAIL_SL" in r:
+        for key in ("sl_price", "current_trailing_sl", "initial_sl"):
+            sl = float(pos.get(key) or 0.0)
+            if sl > 0:
+                return sl
+    trig = float(pos.get("exit_trigger_price") or pos.get("exit_reference_price") or 0.0)
+    return trig if trig > 0 else None
+
+
+def _symbol_cache_lookup(pos: Dict[str, Any], symbol_cache: Dict[str, float]) -> Optional[float]:
+    keys: List[str] = []
+    for k in (pos.get("locked_trading_symbol"), pos.get("symbol"), pos.get("trading_symbol")):
+        s = str(k or "").strip()
+        if s:
+            keys.extend([s, s.upper()])
+    for k in keys:
+        px = symbol_cache.get(k)
+        if px is not None and float(px) > 0:
+            return float(px)
+    return None
+
+
+def resolve_paper_exit_price(
+    pos: Dict[str, Any],
+    live_quotes: Dict[str, float],
+    *,
+    exit_reason: str = "",
+    symbol_cache: Optional[Dict[str, float]] = None,
+) -> Tuple[float, str, bool]:
+    """
+    Five-step paper exit chain. Returns (price, fallback_source, warn).
+    warn=True when fallback_source is not locked_ltp (emit [PAPER_EXIT_FALLBACK]).
+    """
+    symbol_cache = symbol_cache or {}
+    ltp, src = ltp_for_locked_position(pos, live_quotes, fallback_entry=0.0)
+    if src == "LIVE_QUOTE" and float(ltp) > 0:
+        return float(ltp), "locked_ltp", False
+    sym_px = _symbol_cache_lookup(pos, symbol_cache)
+    if sym_px is not None and sym_px > 0:
+        return sym_px, "symbol_cache", True
+    trig = paper_exit_trigger_price(pos, exit_reason)
+    if trig is not None and trig > 0:
+        return float(trig), "trigger_price", True
+    mtm = float(pos.get("current_ltp") or pos.get("current_price") or 0.0)
+    if mtm > 0:
+        return mtm, "tracked_mtm_ltp", True
+    entry = float(pos.get("entry_price") or 0.0)
+    if entry > 0:
+        return entry, "entry_price", True
+    return 0.0, "entry_price", True
+
+
 def ltp_for_locked_position(
     p: Dict[str, Any],
     live_quotes: Dict[str, float],

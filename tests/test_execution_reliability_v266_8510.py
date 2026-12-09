@@ -122,3 +122,181 @@ def test_keepalive_boundary_uses_tighter_age(monkeypatch):
     did = asyncio.run(keepalive_nifty_spot(b, market_open=True))
     assert did is True
     assert b.cached_telemetry["spot"]["price"] == 25100.0
+
+
+# ── PAPER EXIT_PENDING fallback chain (v266) ────────────────────────────────
+
+def _paper_backend(tmp_path, monkeypatch):
+    from analyst.test_live_exit_orders_8510 import FakeBroker, make_test_backend
+
+    broker = FakeBroker(configured=False)
+    broker._ltp_cache = {}
+    b = make_test_backend(tmp_path, broker)
+
+    async def _no_quote(*_a, **_k):
+        return None, None, 0.0
+
+    monkeypatch.setattr(
+        "analyst.paper_quote_8510.executable_paper_quote",
+        _no_quote,
+    )
+    return b, broker
+
+
+def _insert_paper_pos(b, pos_id: str, **fields):
+    from analyst.test_live_exit_orders_8510 import insert_test_position
+
+    pos = insert_test_position(
+        b,
+        pos_id,
+        mode="PAPER_ONLY",
+        sec_id=str(fields.get("security_id", "88001")),
+        entry_price=float(fields.get("entry_price", 240.0)),
+        qty=int(fields.get("qty", 65)),
+        status=str(fields.get("status", "OPEN")),
+    )
+    sets = []
+    vals = []
+    for col in (
+        "locked_security_id",
+        "target_price",
+        "sl_price",
+        "current_ltp",
+        "live_filled",
+    ):
+        if col in fields:
+            sets.append(f"{col}=?")
+            vals.append(fields[col])
+    if sets:
+        import sqlite3
+
+        vals.append(pos_id)
+        with sqlite3.connect(b.ledger_db) as conn:
+            conn.execute(
+                f"UPDATE positions SET {', '.join(sets)} WHERE position_id=?",
+                vals,
+            )
+            conn.commit()
+        with sqlite3.connect(b.ledger_db) as conn:
+            conn.row_factory = sqlite3.Row
+            pos = dict(conn.execute(
+                "SELECT * FROM positions WHERE position_id=?", (pos_id,)
+            ).fetchone())
+    return pos
+
+
+def _row_closed(b, pos_id: str):
+    import sqlite3
+
+    with sqlite3.connect(b.ledger_db) as conn:
+        conn.row_factory = sqlite3.Row
+        return dict(conn.execute(
+            "SELECT * FROM positions WHERE position_id=?", (pos_id,)
+        ).fetchone())
+
+
+def test_paper_exit_locked_ltp_closes_without_fallback_warning(tmp_path, monkeypatch, caplog):
+    import logging
+
+    caplog.set_level(logging.WARNING)
+    b, broker = _paper_backend(tmp_path, monkeypatch)
+    sid = "88001"
+    broker._ltp_cache[sid] = 182.5
+    pos = _insert_paper_pos(
+        b,
+        "PAPER_A",
+        locked_security_id=sid,
+        security_id=sid,
+        entry_price=160.0,
+        target_price=200.0,
+        live_filled=0,
+    )
+
+    res = asyncio.run(b._close_position_with_broker(pos, "SPOT_TARGET_HIT", spot_exit=25040.0))
+
+    assert res["ok"] is True
+    row = _row_closed(b, "PAPER_A")
+    assert row["status"] == "CLOSED"
+    assert row["fallback_source"] == "locked_ltp"
+    assert row["exit_price"] == 182.5
+    assert "[PAPER_EXIT_FALLBACK]" not in caplog.text
+
+
+def test_paper_exit_trigger_price_before_tracked_mtm(tmp_path, monkeypatch, caplog):
+    import logging
+
+    caplog.set_level(logging.WARNING)
+    b, _broker = _paper_backend(tmp_path, monkeypatch)
+    pos = _insert_paper_pos(
+        b,
+        "PAPER_B",
+        locked_security_id="99002",
+        security_id="99002",
+        entry_price=260.0,
+        target_price=287.30,
+        current_ltp=295.0,
+        live_filled=0,
+    )
+
+    res = asyncio.run(b._close_position_with_broker(pos, "SPOT_TARGET_HIT", spot_exit=25040.0))
+
+    assert res["ok"] is True
+    row = _row_closed(b, "PAPER_B")
+    assert row["exit_price"] == 287.30
+    assert row["fallback_source"] == "trigger_price"
+    assert "[PAPER_EXIT_FALLBACK]" in caplog.text
+
+
+def test_paper_exit_tracked_mtm_when_no_trigger(tmp_path, monkeypatch, caplog):
+    import logging
+
+    caplog.set_level(logging.WARNING)
+    b, _broker = _paper_backend(tmp_path, monkeypatch)
+    pos = _insert_paper_pos(
+        b,
+        "PAPER_C",
+        locked_security_id="99003",
+        security_id="99003",
+        entry_price=240.0,
+        target_price=0,
+        sl_price=0,
+        current_ltp=258.15,
+        live_filled=0,
+    )
+
+    res = asyncio.run(b._close_position_with_broker(pos, "EOD_SQUARE_OFF", spot_exit=25000.0))
+
+    assert res["ok"] is True
+    row = _row_closed(b, "PAPER_C")
+    assert row["exit_price"] == 258.15
+    assert row["fallback_source"] == "tracked_mtm_ltp"
+    assert "[PAPER_EXIT_FALLBACK]" in caplog.text
+
+
+def test_paper_exit_entry_price_degraded_scorecard(tmp_path, monkeypatch, caplog):
+    import logging
+
+    caplog.set_level(logging.WARNING)
+    b, _broker = _paper_backend(tmp_path, monkeypatch)
+    entry = 241.0
+    pos = _insert_paper_pos(
+        b,
+        "PAPER_D",
+        locked_security_id="99004",
+        security_id="99004",
+        entry_price=entry,
+        target_price=0,
+        sl_price=0,
+        current_ltp=0,
+        live_filled=0,
+    )
+
+    res = asyncio.run(b._close_position_with_broker(pos, "EOD_SQUARE_OFF", spot_exit=25000.0))
+
+    assert res["ok"] is True
+    row = _row_closed(b, "PAPER_D")
+    assert row["exit_price"] == entry
+    assert row["fallback_source"] == "entry_price"
+    assert "[PAPER_EXIT_FALLBACK]" in caplog.text
+    wallet = b.get_paper_wallet()
+    assert wallet.get("degraded_fills") == 1

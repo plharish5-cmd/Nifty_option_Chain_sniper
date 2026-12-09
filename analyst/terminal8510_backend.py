@@ -3258,6 +3258,14 @@ class QuantTerminalBackend:
                 except sqlite3.Error:
                     log.exception("Could not add live-exit columns to positions")
                 try:
+                    pcols = {r[1] for r in cur.execute("PRAGMA table_info(positions)")}
+                    if "fallback_source" not in pcols:
+                        cur.execute("ALTER TABLE positions ADD COLUMN fallback_source TEXT")
+                except sqlite3.OperationalError:
+                    log.debug("fallback_source column already present or unavailable")
+                except sqlite3.Error:
+                    log.exception("Could not add fallback_source column to positions")
+                try:
                     ocols = {r[1] for r in cur.execute("PRAGMA table_info(orders)")}
                     for col, decl in (
                         ("price_source", "TEXT"), ("quote_age", "REAL"),
@@ -4590,6 +4598,14 @@ class QuantTerminalBackend:
                     reason,
                     res.get("error") or res.get("rejection_reason") or res,
                 )
+        try:
+            loop = asyncio.get_running_loop()
+            loop.create_task(self.recover_paper_exit_pending_positions())
+        except RuntimeError:
+            try:
+                asyncio.run(self.recover_paper_exit_pending_positions())
+            except Exception as exc:
+                log.debug("EOD paper exit recovery sync: %s", exc)
         return closed_positions
 
     def check_eod_square_off(self, dt: Optional[datetime] = None) -> List[Dict[str, Any]]:
@@ -8701,16 +8717,27 @@ class QuantTerminalBackend:
             cur = conn.cursor()
             cur.execute("SELECT balance, margin_used, realized_pnl, updated_at FROM paper_wallet WHERE id=1")
             row = cur.fetchone()
+            scorecard: Dict[str, Any] = {}
+            try:
+                from analyst.paper_exit_recovery_8510 import paper_close_scorecard
+
+                scorecard = paper_close_scorecard(self.ledger_db)
+            except Exception:
+                scorecard = {}
             if row:
                 bal, used, pnl, upd = row
-                return {
+                out = {
                     "balance": round(bal, 2),
                     "margin_used": round(used, 2),
                     "margin_avail": round(bal - used, 2),
                     "realized_pnl": round(pnl, 2),
                     "updated_at": upd,
                 }
-            return {"balance": 100000.0, "margin_used": 0.0, "margin_avail": 100000.0, "realized_pnl": 0.0}
+                out.update(scorecard)
+                return out
+            base = {"balance": 100000.0, "margin_used": 0.0, "margin_avail": 100000.0, "realized_pnl": 0.0}
+            base.update(scorecard)
+            return base
 
     def update_paper_wallet(self, delta_amount: float = 0.0, reset: bool = False) -> Dict[str, Any]:
         with sqlite3.connect(self.ledger_db) as conn:
@@ -9460,10 +9487,9 @@ class QuantTerminalBackend:
     ) -> Dict[str, Any]:
         """Public exit entrypoint (ChatGPT v251 paper-executable-quotes API).
 
-        Completes ChatGPT's paper-executable-quotes work: the exit books only a FRESH executable
-        bid (via executable_paper_quote); when none is available the position stays EXIT_PENDING —
-        never a stale cached/stored LTP — and a later call fills at the fresh bid. Thin alias over
-        the unified close path so both the test suite and callers use one name.
+        Paper exits resolve through the five-step fallback chain (locked LTP, symbol cache,
+        trigger price, tracked MTM, then entry) so EXIT_PENDING rows always finalize when
+        warmed quotes are missing. Thin alias over the unified close path.
         """
         return await self._close_position_with_broker(pos, reason, spot_exit=spot_exit)
 
@@ -9527,7 +9553,7 @@ class QuantTerminalBackend:
                 sec_id = position_locked_security_id(dict(cur_row)) or str(cur_row["security_id"] or pos.get("security_id") or "")
             except Exception:
                 sec_id = str(cur_row["security_id"] or pos.get("security_id") or "")
-            symbol = str(cur_row.get("locked_trading_symbol") or cur_row["symbol"] or pos.get("symbol") or "")
+            symbol = str(row.get("locked_trading_symbol") or row.get("symbol") or pos.get("symbol") or "")
             entry = float(cur_row["entry_price"] or pos.get("entry_price") or 0.0)
             full_qty = int(cur_row["remaining_qty"] or cur_row["qty"] or pos.get("qty") or 0)
             qty = full_qty
@@ -9539,7 +9565,7 @@ class QuantTerminalBackend:
                 return {"ok": False, "error": "No quantity to close"}
 
             is_partial = qty < full_qty
-            if not is_partial:
+            if not is_partial and st not in ("EXIT_PENDING", "EXIT_FAILED"):
                 with sqlite3.connect(self.ledger_db) as conn:
                     conn.execute(
                         "UPDATE positions SET status='EXIT_PENDING', exit_reason=? WHERE position_id=?",
@@ -9552,35 +9578,12 @@ class QuantTerminalBackend:
                 return await self._close_live_position(row, reason, spot_exit, ledger_qty=qty)
 
             else:
-                # Fresh executable bid only; position/current cached LTP is not a fill.
-                from analyst.paper_quote_8510 import executable_paper_quote
-                try:
-                    res_quote = await executable_paper_quote(self.broker, sec_id, "SELL", detail=True) if sec_id else (None, None, 0.0)
-                    if isinstance(res_quote, tuple):
-                        ltp, exit_price_source, exit_quote_age = res_quote
-                    else:
-                        ltp, exit_price_source, exit_quote_age = res_quote, "REAL_QUOTE" if res_quote else None, 0.0
-                except Exception as exc:
-                    log.warning("Paper exit quote unavailable for %s: %s", pos_id, type(exc).__name__)
-                    ltp, exit_price_source, exit_quote_age = None, None, 0.0
-                if ltp is None:
-                    self._exit_pending_attempts = getattr(self, "_exit_pending_attempts", {})
-                    self._exit_pending_attempts[pos_id] = self._exit_pending_attempts.get(pos_id, 0) + 1
-                    if self._exit_pending_attempts[pos_id] >= 3:
-                        err_msg = f"EXIT_PENDING ALARM: fresh bid unavailable after {self._exit_pending_attempts[pos_id]} attempts for {pos_id}"
-                        log.error(err_msg)
-                        self.exit_failure_banner = {
-                            "position_id": pos_id,
-                            "symbol": symbol,
-                            "error": err_msg,
-                            "time": datetime.now(IST).strftime("%H:%M:%S IST"),
-                        }
-                    else:
-                        log.warning("Paper exit pending for %s: fresh executable bid unavailable (attempt %d)", pos_id, self._exit_pending_attempts[pos_id])
-                    # Retain EXIT_PENDING and original exit reason for retry.
-                    return {"ok": False, "status": "EXIT_PENDING", "error": "MISSING_FRESH_PAPER_BID"}
+                exit_px, fb_src, warn, exit_quote_age = await self._resolve_paper_exit_quote(
+                    dict(cur_row), reason, sec_id
+                )
+                if exit_px <= 0:
+                    return {"ok": False, "status": "EXIT_PENDING", "error": "PAPER_EXIT_PRICE_UNAVAILABLE"}
 
-                # Fresh bid arrived — clear alarm banner and attempts
                 if hasattr(self, "_exit_pending_attempts") and pos_id in self._exit_pending_attempts:
                     del self._exit_pending_attempts[pos_id]
                 if getattr(self, "exit_failure_banner", None) and self.exit_failure_banner.get("position_id") == pos_id:
@@ -9589,17 +9592,22 @@ class QuantTerminalBackend:
                 if is_partial:
                     return await self._finalize_partial_exit(
                         dict(cur_row),
-                        ltp,
+                        exit_px,
                         qty,
                         reason,
                         spot_exit=spot_exit,
-                        price_source=exit_price_source or "REAL_QUOTE",
+                        price_source=fb_src,
                         quote_age=exit_quote_age or 0.0,
                     )
                 return await self._finalize_closed_position(
-                    dict(cur_row), ltp, qty, reason, spot_exit=spot_exit,
-                    price_source=exit_price_source or "REAL_QUOTE",
+                    dict(cur_row),
+                    exit_px,
+                    qty,
+                    reason,
+                    spot_exit=spot_exit,
+                    price_source=fb_src,
                     quote_age=exit_quote_age or 0.0,
+                    fallback_source=fb_src,
                 )
 
     # ── LIVE EXIT: one real position, one real sell ──────────────────────────
@@ -9649,6 +9657,115 @@ class QuantTerminalBackend:
         except Exception as exc:
             log.warning("Exit quote unavailable for %s: %s", sec_id, exc)
             return 0.0
+
+    def _paper_exit_live_quotes(self) -> Dict[str, float]:
+        out: Dict[str, float] = {}
+        for sid, px in (getattr(self.broker, "_ltp_cache", {}) or {}).items():
+            try:
+                p = float(px)
+            except (TypeError, ValueError):
+                continue
+            if p > 0:
+                out[str(sid)] = p
+        quotes = (self.cached_telemetry.get("quotes") or {}) if isinstance(self.cached_telemetry, dict) else {}
+        for sid, px in quotes.items():
+            if isinstance(px, dict):
+                for k in ("last_price", "ltp", "bid", "ask"):
+                    try:
+                        p = float(px.get(k) or 0)
+                    except (TypeError, ValueError):
+                        continue
+                    if p > 0:
+                        out[str(sid)] = p
+                        break
+            else:
+                try:
+                    p = float(px)
+                except (TypeError, ValueError):
+                    continue
+                if p > 0:
+                    out[str(sid)] = p
+        return out
+
+    def _paper_exit_symbol_cache(self) -> Dict[str, float]:
+        cache = getattr(self.broker, "_symbol_ltp_cache", None)
+        if isinstance(cache, dict) and cache:
+            return {str(k): float(v) for k, v in cache.items() if v and float(v) > 0}
+        by_sym = getattr(self.broker, "_quote_by_symbol", None)
+        if isinstance(by_sym, dict):
+            out: Dict[str, float] = {}
+            for sym, blob in by_sym.items():
+                if isinstance(blob, dict):
+                    for k in ("last_price", "ltp", "bid"):
+                        try:
+                            p = float(blob.get(k) or 0)
+                        except (TypeError, ValueError):
+                            continue
+                        if p > 0:
+                            out[str(sym)] = p
+                            out[str(sym).upper()] = p
+                            break
+            return out
+        return {}
+
+    async def _resolve_paper_exit_quote(
+        self,
+        pos: Dict[str, Any],
+        reason: str,
+        sec_id: str,
+    ) -> Tuple[float, str, bool, float]:
+        """Five-step paper exit chain; may refresh broker cache via executable quote."""
+        from analyst.paper_quote_8510 import executable_paper_quote
+        from analyst.position_contract_lock_8510 import resolve_paper_exit_price
+
+        quote_age = 0.0
+        if sec_id and getattr(self, "broker", None):
+            try:
+                res_quote = await executable_paper_quote(self.broker, sec_id, "SELL", detail=True)
+                if isinstance(res_quote, tuple):
+                    _, _, quote_age = res_quote
+            except Exception as exc:
+                log.debug("Paper exit quote refresh for %s: %s", sec_id, type(exc).__name__)
+        live = self._paper_exit_live_quotes()
+        sym_cache = self._paper_exit_symbol_cache()
+        exit_px, fb_src, warn = resolve_paper_exit_price(
+            pos, live, exit_reason=reason, symbol_cache=sym_cache
+        )
+        pos_id = str(pos.get("position_id") or "")
+        symbol = str(pos.get("locked_trading_symbol") or pos.get("symbol") or "")
+        if warn:
+            log.warning(
+                "[PAPER_EXIT_FALLBACK] position_id=%s symbol=%s fallback_source=%s exit_price=%s",
+                pos_id,
+                symbol,
+                fb_src,
+                exit_px,
+            )
+        return float(exit_px), str(fb_src), bool(warn), float(quote_age or 0.0)
+
+    async def recover_paper_exit_pending_positions(self) -> int:
+        """Finalize lingering PAPER rows stuck in EXIT_PENDING (startup / EOD sweep)."""
+        closed = 0
+        try:
+            with sqlite3.connect(self.ledger_db) as conn:
+                conn.row_factory = sqlite3.Row
+                rows = conn.execute(
+                    "SELECT * FROM positions WHERE status='EXIT_PENDING'"
+                ).fetchall()
+        except sqlite3.Error as exc:
+            log.warning("recover_paper_exit_pending read failed: %s", exc)
+            return 0
+        for r in rows:
+            row = dict(r)
+            if self._position_live_filled(row):
+                continue
+            reason = str(row.get("exit_reason") or "EXIT_RECOVERY")
+            res = await self._close_position_with_broker(row, reason, spot_exit=None)
+            if res.get("ok") and res.get("status") != "ALREADY_CLOSED":
+                closed += 1
+        if closed:
+            log.info("Recovered %d PAPER EXIT_PENDING position(s) to CLOSED", closed)
+        return closed
 
     def _update_position(self, pos_id: str, **cols: Any) -> None:
         if not cols:
@@ -10099,6 +10216,7 @@ class QuantTerminalBackend:
         spot_exit: Optional[float] = None,
         price_source: Optional[str] = None,
         quote_age: Optional[float] = None,
+        fallback_source: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Finalizes position closure in positions, paper_wallet, orders, and master table."""
         pos_id = str(pos["position_id"])
@@ -10115,10 +10233,11 @@ class QuantTerminalBackend:
                 UPDATE positions SET
                     exit_price=?, exit_time=?, status='CLOSED', gross_pnl=?, net_pnl=?,
                     exit_reason=?, current_ltp=?, spot_exit=COALESCE(?, spot_exit),
-                    exit_price_source=?, exit_quote_age=?
+                    exit_price_source=?, exit_quote_age=?, fallback_source=?
                 WHERE position_id=?
             """, (exit_price, exit_time, gross, net, exit_reason, exit_price, spot_exit,
-                  str(price_source or "REAL_QUOTE"), float(quote_age or 0.0), pos_id))
+                  str(price_source or "REAL_QUOTE"), float(quote_age or 0.0),
+                  str(fallback_source or price_source or "REAL_QUOTE"), pos_id))
 
             # Update paper wallet margin, balance, and realized pnl
             req_margin = entry * qty
