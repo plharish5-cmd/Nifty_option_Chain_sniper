@@ -300,3 +300,75 @@ def test_paper_exit_entry_price_degraded_scorecard(tmp_path, monkeypatch, caplog
     assert "[PAPER_EXIT_FALLBACK]" in caplog.text
     wallet = b.get_paper_wallet()
     assert wallet.get("degraded_fills") == 1
+
+
+def test_live_exit_pending_sweep_after_five_seconds_unblocks(tmp_path, monkeypatch):
+    import time
+
+    from analyst.paper_exit_pending_sweep_8510 import mark_paper_exit_pending, sweep_stale_paper_exit_pending
+
+    b, _broker = _paper_backend(tmp_path, monkeypatch)
+    _insert_paper_pos(
+        b,
+        "PAPER_STUCK",
+        locked_security_id="88002",
+        security_id="88002",
+        entry_price=200.0,
+        target_price=240.0,
+        status="EXIT_PENDING",
+        live_filled=0,
+    )
+    mark_paper_exit_pending(b, "PAPER_STUCK")
+    b._paper_exit_pending_mono["PAPER_STUCK"] = time.monotonic() - 6.0
+
+    n = asyncio.run(sweep_stale_paper_exit_pending(b, max_age_sec=5.0))
+
+    assert n == 1
+    row = _row_closed(b, "PAPER_STUCK")
+    assert row["status"] == "CLOSED"
+
+
+def test_intrabar_wick_touch_even_when_snapshot_spot_away():
+    from analyst.ema8_prototype_spot_replay_8510 import _wick_touch_without_spot
+    from analyst.live_spot_15m_bar_8510 import LiveSpot15mBarTracker
+
+    tol = 3.0
+    e8 = 25000.0
+    tracker = LiveSpot15mBarTracker()
+    tracker.on_tick(25012.0)
+    tracker.on_tick(25001.5)
+    hi, lo = tracker.intrabar_range()
+    arm = {"away_seen": True}
+    wick_touch = _wick_touch_without_spot(
+        bullish=True,
+        e8_val=e8,
+        tol=tol,
+        tick_high=hi,
+        tick_low=lo,
+        candle_high=hi,
+        candle_low=lo,
+        retouch_requires_away=True,
+        arm=arm,
+        away_pts=tol,
+    )
+    assert wick_touch is True
+    assert float(lo) <= e8 + tol
+
+
+def test_trade_decision_audit_persists_for_export(tmp_path):
+    from analyst.trade_decision_audit_8510 import read_trade_decisions, record_trade_decision
+    from analyst.test_live_exit_orders_8510 import make_test_backend, FakeBroker
+
+    b = make_test_backend(tmp_path, FakeBroker(configured=False))
+    ok = record_trade_decision(
+        b,
+        event_type="INTRABAR_EVAL",
+        reason_code="ARMED_WAIT",
+        detail="armed CE waiting retouch",
+        context={"armed": True},
+    )
+    assert ok is True
+    rows = read_trade_decisions(b.ledger_db, limit=10)
+    assert len(rows) >= 1
+    assert rows[-1]["event_type"] == "INTRABAR_EVAL"
+    assert rows[-1]["reason_code"] == "ARMED_WAIT"

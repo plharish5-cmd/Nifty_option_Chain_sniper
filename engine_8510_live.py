@@ -177,6 +177,16 @@ async def startup_event():
     except Exception as exc:
         log.warning("Startup paper EXIT_PENDING recovery failed: %s", exc)
 
+    try:
+        from analyst.dhan_token_manager_8510 import ensure_dhan_token_healthy, dhan_token_health_worker
+
+        tok_res = await ensure_dhan_token_healthy(backend)
+        if tok_res.get("action") not in ("none", "profile_ok", "not_configured"):
+            log.info("Dhan token startup health: %s", tok_res)
+        app.state.dhan_token_task = asyncio.create_task(dhan_token_health_worker(backend))
+    except Exception as exc:
+        log.warning("Dhan token health worker not started: %s", exc)
+
     app.state.telemetry_refresh_task = asyncio.create_task(backend.start_telemetry_refresh_worker())
     app.state.ema_live_cross_task = asyncio.create_task(backend.start_ema_live_cross_worker())
     app.state.spot_keepalive_task = asyncio.create_task(backend.start_spot_keepalive_worker())
@@ -377,6 +387,21 @@ async def api_writer_bias_gate_post(req: Request):
     except Exception:
         pass
     return JSONResponse(content={"ok": True, "modes": modes})
+
+
+@app.get("/api/audit/decisions")
+async def api_trade_decision_audit(day: str = "", lane: str = "", limit: int = 2000):
+    """Complete prototype decision trace (SQLite trade_decision_audit) for CSV export."""
+    from analyst.trade_decision_audit_8510 import read_trade_decisions
+
+    rows = read_trade_decisions(backend.ledger_db, day or None, lane or None, limit)
+    return JSONResponse(
+        content={
+            "ok": True,
+            "rows": rows,
+            "note": "Persistent trade_decision_audit — survives restarts.",
+        }
+    )
 
 
 @app.get("/api/scanner/decision-audit")

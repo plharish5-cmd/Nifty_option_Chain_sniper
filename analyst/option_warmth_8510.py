@@ -103,6 +103,19 @@ def locked_sids_from_ledger(ledger_db: Any) -> List[int]:
     return out
 
 
+def register_warm_security_id(backend: Any, security_id: int) -> None:
+    """Remember a security_id for the next warmth poll (entry-time quote recovery)."""
+    try:
+        sid = int(security_id)
+    except (TypeError, ValueError):
+        return
+    bag = getattr(backend, "_extra_warm_security_ids", None)
+    if bag is None:
+        bag = set()
+        backend._extra_warm_security_ids = bag
+    bag.add(sid)
+
+
 async def refresh_warm_option_ltps(backend: Any) -> int:
     """Batched LTP poll for warm strikes + open position locked contracts."""
     spot = float((getattr(backend, "cached_telemetry", {}) or {}).get("spot", {}).get("price") or 0.0)
@@ -118,6 +131,13 @@ async def refresh_warm_option_ltps(backend: Any) -> int:
     for i in locked_sids_from_ledger(getattr(backend, "ledger_db", None)):
         if i not in sids:
             sids.append(i)
+    for i in getattr(backend, "_extra_warm_security_ids", set()) or set():
+        try:
+            ii = int(i)
+        except (TypeError, ValueError):
+            continue
+        if ii not in sids:
+            sids.append(ii)
     if not sids or not getattr(backend, "broker", None) or not backend.broker.is_configured():
         return 0
     try:

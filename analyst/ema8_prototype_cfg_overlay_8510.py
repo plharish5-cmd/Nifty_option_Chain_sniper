@@ -54,6 +54,8 @@ def merge_ema8_prototype_desk_defaults(scanner_cfg: Dict[str, Any]) -> None:
     for k, v in RISK_OVERLAY_DEFAULTS.items():
         if k not in block:
             block[k] = v
+    if "strict_8600_bridge_enforcement" not in block:
+        block["strict_8600_bridge_enforcement"] = False
 
 
 def normalize_trailing_mode(cfg: Dict[str, Any]) -> str:

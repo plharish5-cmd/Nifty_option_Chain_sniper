@@ -28,3 +28,8 @@ def in_15m_bar_boundary_window(now: Optional[datetime] = None) -> bool:
 
 def spot_keepalive_max_age_sec(now: Optional[datetime] = None) -> float:
     return BOUNDARY_WS_STALE_SEC if in_15m_bar_boundary_window(now) else SPOT_WS_STALE_SEC
+
+
+def boundary_tick_confirms_bar_roll(now: Optional[datetime] = None) -> bool:
+    """True when a spot tick falls in the :58–:05 heartbeat around a 15m boundary."""
+    return in_15m_bar_boundary_window(now)

@@ -79,6 +79,34 @@ def _symbol_cache_lookup(pos: Dict[str, Any], symbol_cache: Dict[str, float]) ->
     return None
 
 
+async def ensure_locked_entry_ltp(
+    backend: Any,
+    pos: Dict[str, Any],
+    live_quotes: Optional[Dict[str, float]] = None,
+) -> Tuple[float, str]:
+    """Warm cache / REST LTP for the locked contract before entry abort."""
+    live_quotes = live_quotes or {}
+    ltp, src = ltp_for_locked_position(pos, live_quotes, fallback_entry=0.0)
+    if src == "LIVE_QUOTE" and float(ltp) > 0:
+        return float(ltp), "locked_ltp"
+    sid = position_locked_security_id(pos)
+    if not sid:
+        return 0.0, "NO_LOCKED_SID"
+    try:
+        from analyst.entry_option_quote_8510 import ensure_option_ltp
+
+        px, qsrc = await ensure_option_ltp(
+            backend,
+            sid,
+            trading_symbol=str(pos.get("locked_trading_symbol") or pos.get("symbol") or ""),
+        )
+        if px and float(px) > 0:
+            return float(px), qsrc
+    except Exception:
+        pass
+    return float(ltp or 0.0), src
+
+
 def resolve_paper_exit_price(
     pos: Dict[str, Any],
     live_quotes: Dict[str, float],

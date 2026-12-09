@@ -3266,6 +3266,12 @@ class QuantTerminalBackend:
                 except sqlite3.Error:
                     log.exception("Could not add fallback_source column to positions")
                 try:
+                    from analyst.trade_decision_audit_8510 import ensure_trade_decision_audit
+
+                    ensure_trade_decision_audit(conn)
+                except Exception:
+                    log.exception("Could not ensure trade_decision_audit table")
+                try:
                     ocols = {r[1] for r in cur.execute("PRAGMA table_info(orders)")}
                     for col, decl in (
                         ("price_source", "TEXT"), ("quote_age", "REAL"),
@@ -5363,6 +5369,20 @@ class QuantTerminalBackend:
                 form_high = form_low = None
                 tick_high = tick_low = None
                 try:
+                    from analyst.live_spot_15m_bar_8510 import LiveSpot15mBarTracker
+
+                    ws_tracker = getattr(self, "_live_spot_15m", None)
+                    if ws_tracker is None:
+                        ws_tracker = LiveSpot15mBarTracker()
+                        self._live_spot_15m = ws_tracker
+                    ws_tracker.on_tick(float(spot))
+                    ws_hi, ws_lo = ws_tracker.live_bar_high_low_for_forming(spot)
+                    if ws_hi is not None and ws_lo is not None:
+                        tick_high = ws_hi
+                        tick_low = ws_lo
+                except Exception:
+                    pass
+                try:
                     bar_open = pd.Timestamp(bar_open_ts, unit="s", tz="Asia/Kolkata")
                     forming = df1[df1["dt"] >= bar_open]
                     if not forming.empty:
@@ -5397,6 +5417,9 @@ class QuantTerminalBackend:
                 from analyst.proto_oi_filters_8510 import board_reads_from_board
 
                 board = await asyncio.to_thread(self.desk8600_board)
+                from analyst.desk8600_bridge_failopen_8510 import prototype_desk8600_sources
+
+                desk_sources = prototype_desk8600_sources(board, self.scanner_cfg)
                 board_reads = board_reads_from_board(board)
                 from analyst.oi_3m_gate_8510 import load_oi_3m_feature_cfg
 
@@ -5406,25 +5429,38 @@ class QuantTerminalBackend:
                     if oi3_feat.get("enabled")
                     else None
                 )
-                sigs, st = await asyncio.to_thread(
-                    evaluate_ema8_prototype_intrabar,
-                    b15,
-                    spot,
-                    cfg=proto_cfg,
-                    proto_state=self._ema8_prototype_state,
-                    session_day=session_day,
-                    gate_meta=self._gate_meta_for_signal,
-                    form_high=form_high,
-                    form_low=form_low,
-                    tick_high=tick_high,
-                    tick_low=tick_low,
-                    now_hm=datetime.now(IST).strftime("%H:%M"),
-                    board_reads=board_reads,
-                    oi_3m_read=oi3_read,
-                    oi_3m_feature=oi3_feat,
-                    desk8600_sources=board.get("sources"),
-                    scanner_cfg=self.scanner_cfg,
-                )
+                def _eval_intrabar():
+                    from analyst.ema8_prototype_live_touch_8510 import live_intrabar_retouch_overlay
+
+                    with live_intrabar_retouch_overlay(proto_cfg, session_day):
+                        return evaluate_ema8_prototype_intrabar(
+                            b15,
+                            spot,
+                            cfg=proto_cfg,
+                            proto_state=self._ema8_prototype_state,
+                            session_day=session_day,
+                            gate_meta=self._gate_meta_for_signal,
+                            form_high=form_high,
+                            form_low=form_low,
+                            tick_high=tick_high,
+                            tick_low=tick_low,
+                            now_hm=datetime.now(IST).strftime("%H:%M"),
+                            board_reads=board_reads,
+                            oi_3m_read=oi3_read,
+                            oi_3m_feature=oi3_feat,
+                            desk8600_sources=desk_sources,
+                            scanner_cfg=self.scanner_cfg,
+                        )
+
+                sigs, st = await asyncio.to_thread(_eval_intrabar)
+                try:
+                    from analyst.trade_decision_audit_8510 import record_from_intrabar_evaluation
+
+                    record_from_intrabar_evaluation(
+                        self, st, sigs, session_day=session_day
+                    )
+                except Exception:
+                    pass
                 try:
                     from analyst.desk8600_lane_gating_8510 import record_gating_audits
 
@@ -5818,6 +5854,18 @@ class QuantTerminalBackend:
             spot_status = "UNAVAILABLE"
             is_stale = False
             spot_time_ist = None
+
+        try:
+            if spot > 0:
+                from analyst.live_spot_15m_bar_8510 import LiveSpot15mBarTracker
+
+                tracker = getattr(self, "_live_spot_15m", None)
+                if tracker is None:
+                    tracker = LiveSpot15mBarTracker()
+                    self._live_spot_15m = tracker
+                tracker.on_tick(float(spot), now_dt)
+        except Exception as exc:
+            log.debug("live 15m spot tick: %s", exc)
 
         if "21" in live_quotes and live_quotes["21"] > 0:
             vix = float(live_quotes["21"])
@@ -6494,6 +6542,15 @@ class QuantTerminalBackend:
             best_k, best_ltp = None, 0.0
             for k, r in cands:                               # nearest-the-money first
                 ltp = float((quotes or {}).get(str(r["security_id"])) or 0.0)
+                if ltp <= 0:
+                    try:
+                        from analyst.entry_option_quote_8510 import ensure_option_ltp
+
+                        ltp_rest, _ = await ensure_option_ltp(self, r["security_id"])
+                        if ltp_rest and float(ltp_rest) > 0:
+                            ltp = float(ltp_rest)
+                    except Exception:
+                        pass
                 if ltp > best_ltp:
                     best_k, best_ltp = k, ltp
                 if ltp >= float(min_premium_inr):
@@ -7952,6 +8009,13 @@ class QuantTerminalBackend:
 
     def _pending_closed_15m_open_ts(self) -> List[int]:
         """15m bar OPEN unix timestamps not yet evaluated (after engine gap / restart)."""
+        ws_slots: List[int] = []
+        try:
+            tracker = getattr(self, "_live_spot_15m", None)
+            if tracker is not None:
+                ws_slots = list(tracker.consume_closed_bar_open_ts())
+        except Exception:
+            ws_slots = []
         bar = self._latest_closed_15m_bar(prompt_boundary=True)
         if not bar:
             return []
@@ -7985,6 +8049,11 @@ class QuantTerminalBackend:
                 len(slots) - 1,
             )
             slots = [slots[-1]]
+        for t in ws_slots:
+            if t > 0 and t not in slots:
+                slots.append(t)
+        if slots:
+            slots = sorted(set(slots))
         return slots
 
     def evaluate_all_strategies(
@@ -8105,9 +8174,11 @@ class QuantTerminalBackend:
 
                 if sid_u.startswith("CROSSOVER") or sid_u.startswith("EMA8_PROTOTYPE") or "FLAGSHIP" in sid_u:
                     try:
-                        from analyst.desk8600_lane_gating_8510 import apply_execution_lane_gating
+                        from analyst.desk8600_bridge_failopen_8510 import (
+                            apply_execution_lane_gating_failopen,
+                        )
 
-                        if apply_execution_lane_gating(self, sig, self.desk8600_board()):
+                        if apply_execution_lane_gating_failopen(self, sig, self.desk8600_board()):
                             continue
                     except Exception as exc:
                         log.warning("8600 lane gating skipped (%s)", type(exc).__name__)
@@ -8514,6 +8585,14 @@ class QuantTerminalBackend:
                         log.warning("[EXIT SWEEP] recovered %d position(s)", len(recovered))
                 except Exception as exc:
                     log.debug("exit sweep skipped: %s", exc)
+                try:
+                    from analyst.paper_exit_pending_sweep_8510 import sweep_stale_paper_exit_pending
+
+                    n_pe = await sweep_stale_paper_exit_pending(self)
+                    if n_pe:
+                        log.info("[PAPER EXIT_PENDING] live sweep finalized %d row(s)", n_pe)
+                except Exception as exc:
+                    log.debug("paper exit_pending sweep: %s", exc)
 
                 if self.scanner_enabled and not self.kill_switch_active:
                     spot = self.cached_telemetry.get("spot", {}).get("price")
@@ -9571,6 +9650,13 @@ class QuantTerminalBackend:
                         "UPDATE positions SET status='EXIT_PENDING', exit_reason=? WHERE position_id=?",
                         (reason, pos_id),
                     )
+                try:
+                    from analyst.paper_exit_pending_sweep_8510 import mark_paper_exit_pending
+
+                    if not is_live:
+                        mark_paper_exit_pending(self, pos_id)
+                except Exception:
+                    pass
 
             if is_live:
                 if is_partial:
@@ -11177,6 +11263,16 @@ class QuantTerminalBackend:
                 except Exception as exc:
                     log.warning("Paper entry quote unavailable for %s: %s", symbol, type(exc).__name__)
                     paper_ask, paper_source, paper_quote_age = None, None, 0.0
+                if paper_ask is None and not real_entry_filled:
+                    try:
+                        from analyst.entry_option_quote_8510 import ensure_option_ltp
+
+                        rest_ask, rest_src = await ensure_option_ltp(self, sec_id, trading_symbol=symbol)
+                        if rest_ask and float(rest_ask) > 0:
+                            paper_ask = float(rest_ask)
+                            paper_source = rest_src or "entry_rest_ltp"
+                    except Exception:
+                        pass
                 if paper_ask is None and not real_entry_filled:
                     # Paper is a SIMULATION of a genuine setup — never skip the trade just because
                     # live depth is momentarily missing. Prefer the fresh executable ask (above); when
