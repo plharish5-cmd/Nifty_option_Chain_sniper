@@ -83,6 +83,38 @@ def test_risk_overlay_defaults_match_baseline():
     assert ov["chop_box_cooldown_enabled"] is False
 
 
+def test_last_1y_chunker_max_85_days():
+    from analyst.ema8_prototype_spot_1y_8510 import (
+        DHAN_CHUNK_MAX_DAYS,
+        chunk_calendar_ranges,
+        last_1y_window,
+    )
+
+    fd, td = last_1y_window()
+    assert fd == "2025-12-09"
+    assert td == "2026-12-08"
+    chunks = chunk_calendar_ranges(fd, td, max_span_days=DHAN_CHUNK_MAX_DAYS)
+    assert len(chunks) >= 4
+    for c_from, c_to in chunks:
+        span = (
+            __import__("datetime").date.fromisoformat(c_to)
+            - __import__("datetime").date.fromisoformat(c_from)
+        ).days + 1
+        assert span <= DHAN_CHUNK_MAX_DAYS
+
+
+def test_last_1y_cli_resolve_days():
+    from types import SimpleNamespace
+
+    from scripts.replay_ema8_prototype_15m_spot import resolve_replay_days
+
+    args = SimpleNamespace(last_1y=True, dates=None, from_date=None, to_date=None)
+    days = resolve_replay_days(args)
+    assert days[0] == "2025-12-09"
+    assert days[-1] == "2026-12-08"
+    assert len(days) == 365
+
+
 def test_replay_cli_parse_date_list():
     from scripts.replay_ema8_prototype_15m_spot import dates_inclusive, parse_date_list
 

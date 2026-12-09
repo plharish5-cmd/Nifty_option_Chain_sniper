@@ -86,6 +86,75 @@ def fetch_intraday_1m(
     return False, [], last_err or "backfill failed"
 
 
+def fetch_intraday_range(
+    *,
+    base_url: str,
+    access_token: str,
+    client_id: str,
+    from_day: str,
+    to_day: str,
+    sec_id: str = "13",
+    segment: str = "IDX_I",
+    instrument: str = "INDEX",
+) -> Tuple[bool, List[Dict[str, Any]], str]:
+    """Dhan POST /charts/intraday for inclusive calendar span (RTH bounds on first/last day)."""
+    if not access_token or not client_id:
+        return False, [], "DHAN credentials missing"
+    url = f"{base_url.rstrip('/')}/charts/intraday"
+    headers = {
+        "access-token": access_token,
+        "client-id": client_id,
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+    }
+    payload = {
+        "securityId": str(sec_id),
+        "exchangeSegment": segment,
+        "instrument": instrument,
+        "interval": "1",
+        "oi": False,
+        "fromDate": f"{from_day} 09:15:00",
+        "toDate": f"{to_day} 15:30:00",
+    }
+    last_err = ""
+    for attempt in range(MAX_RETRIES):
+        try:
+            with httpx.Client(timeout=60.0) as client:
+                resp = client.post(url, json=payload, headers=headers)
+            if resp.status_code == 429:
+                last_err = "Dhan rate limit 429"
+                time.sleep(BACKOFF_SEC * (attempt + 1))
+                continue
+            if resp.status_code != 200:
+                return False, [], f"HTTP {resp.status_code}: {resp.text[:200]}"
+            data = resp.json()
+            ts_list = data.get("timestamp") or data.get("start_time") or []
+            rows: List[Dict[str, Any]] = []
+            for ts, o, h, l, c, v in zip(
+                ts_list,
+                data.get("open") or [],
+                data.get("high") or [],
+                data.get("low") or [],
+                data.get("close") or [],
+                data.get("volume") or [0.0] * len(ts_list),
+            ):
+                rows.append(
+                    {
+                        "ts": int(ts),
+                        "o": float(o),
+                        "h": float(h),
+                        "l": float(l),
+                        "c": float(c),
+                        "v": float(v or 0),
+                    }
+                )
+            return True, rows, ""
+        except (httpx.HTTPError, ValueError, TypeError) as exc:
+            last_err = str(exc)
+            time.sleep(BACKOFF_SEC)
+    return False, [], last_err or "range backfill failed"
+
+
 def upsert_spot_1m(market_db: Path, rows: List[Dict[str, Any]], sec_id: str = "13") -> int:
     if not rows or not market_db.exists():
         if not rows:

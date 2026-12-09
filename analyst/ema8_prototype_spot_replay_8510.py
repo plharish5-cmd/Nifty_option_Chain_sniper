@@ -160,6 +160,31 @@ def format_ts_ist(ts: Optional[int]) -> str:
     )
 
 
+def rth_bar_counts_in_range(
+    market_db: Path,
+    from_day: str,
+    to_day: str,
+    sec_id: str = "13",
+) -> Dict[str, int]:
+    """Per-session RTH 1m bar counts between inclusive ISO dates."""
+    if not market_db.exists():
+        return {}
+    with sqlite3.connect(f"file:{market_db}?mode=ro", uri=True, timeout=30) as conn:
+        rows = conn.execute(
+            """
+            SELECT date(ts, 'unixepoch', '+330 minutes') AS d, COUNT(*) AS n
+            FROM candles_1m
+            WHERE sec_id=?
+              AND date(ts, 'unixepoch', '+330 minutes') BETWEEN ? AND ?
+              AND strftime('%H:%M', ts, 'unixepoch', '+330 minutes') BETWEEN '09:15' AND '15:30'
+            GROUP BY d
+            ORDER BY d
+            """,
+            (sec_id, from_day, to_day),
+        ).fetchall()
+    return {str(d): int(n) for d, n in rows}
+
+
 def session_ohlc_from_sqlite(market_db: Path, session_day: str, sec_id: str = "13") -> Dict[str, Any]:
     """Session 09:15–15:30 OHLC summary for NIFTY spot 1m (sec_id=13)."""
     if not market_db.exists():

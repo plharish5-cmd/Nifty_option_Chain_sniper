@@ -29,6 +29,7 @@ from analyst.ema8_prototype_spot_replay_api_8510 import run_spot_replay_core  # 
 REPLAY_DAYS = REPLAY_DAYS_DEFAULT
 REPORT_JSON = ROOT / "data/replay_ema8_prototype_15m_dec03_08.json"
 REPORT_NOV_JSON = ROOT / "data/replay_ema8_prototype_15m_nov2026.json"
+REPORT_1Y_JSON = ROOT / "data/replay_ema8_prototype_15m_1y.json"
 
 NOV_2026_REGULAR_DAYS: Tuple[str, ...] = (
     "2026-11-02",
@@ -88,6 +89,11 @@ def dates_inclusive(from_day: str, to_day: str) -> Tuple[str, ...]:
 
 
 def resolve_replay_days(args: argparse.Namespace) -> Tuple[str, ...]:
+    if getattr(args, "last_1y", False):
+        from analyst.ema8_prototype_spot_1y_8510 import dates_inclusive, last_1y_window
+
+        fd, td = last_1y_window()
+        return dates_inclusive(fd, td)
     if getattr(args, "dates", None):
         return parse_date_list(args.dates)
     if getattr(args, "from_date", None) or getattr(args, "to_date", None):
@@ -567,6 +573,24 @@ def write_ablation_report(
     print(f"\nSaved: {path}\nSaved: {md}")
 
 
+def run_last_1y_report(*, try_dhan: bool = True) -> int:
+    import json
+
+    from analyst.ema8_prototype_spot_1y_8510 import (
+        print_1y_tables,
+        run_last_1y_baseline_replay,
+        write_1y_report_md,
+    )
+
+    report = run_last_1y_baseline_replay(try_dhan=try_dhan)
+    print_1y_tables(report)
+    REPORT_1Y_JSON.parent.mkdir(parents=True, exist_ok=True)
+    REPORT_1Y_JSON.write_text(json.dumps(report, indent=2, default=str), encoding="utf-8")
+    write_1y_report_md(report, REPORT_1Y_JSON)
+    print(f"\nSaved: {REPORT_1Y_JSON}\nSaved: {REPORT_1Y_JSON.with_suffix('.md')}")
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="15m EMA8 prototype spot-only replay")
     parser.add_argument(
@@ -603,6 +627,11 @@ def main() -> int:
         action="store_true",
         help="SQLite candle audit (+ Dhan backfill if token set); no replay",
     )
+    parser.add_argument(
+        "--last-1y",
+        action="store_true",
+        help="Sync + baseline spot replay for 2025-12-09..2026-12-08 (saves 1y JSON/MD)",
+    )
     args = parser.parse_args()
 
     if args.nov_2026:
@@ -611,6 +640,10 @@ def main() -> int:
         days = resolve_replay_days(args)
 
     try:
+        if args.last_1y:
+            try_dhan = args.source in ("auto", "dhan")
+            return run_last_1y_report(try_dhan=try_dhan)
+
         if args.audit_only:
             pre = audit_and_backfill_sessions(days, try_dhan=args.source in ("auto", "dhan"))
             print_candle_audit_table(days, pre.get("per_day"), title="Candle audit / backfill")
