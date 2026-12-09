@@ -372,3 +372,199 @@ def run_last_1y_baseline_replay(*, try_dhan: bool = True) -> Dict[str, Any]:
     report = build_1y_report(trades, list(days), sync_meta)
     report["session_audits"] = rep.get("session_audits") or {}
     return report
+
+
+def _exit_bucket_counts(trades: List[Dict[str, Any]]) -> Dict[str, int]:
+    out = {"TARGET": 0, "SL": 0, "OPP_CLOSE": 0, "EOD": 0}
+    for t in trades:
+        label = exit_reason_label(str(t.get("raw_exit_reason") or t.get("exit_reason") or ""))
+        if label in ("TSL", "BE_LOCK_HIT"):
+            label = "SL"
+        if label == "TARGET":
+            out["TARGET"] += 1
+        elif label == "SL":
+            out["SL"] += 1
+        elif label == "OPPOSITE_CLOSE":
+            out["OPP_CLOSE"] += 1
+        elif label == "EOD":
+            out["EOD"] += 1
+    return out
+
+
+def structural_config_metrics(
+    spec_label: str,
+    trades: List[Dict[str, Any]],
+    valid_sessions: Sequence[str],
+) -> Dict[str, Any]:
+    st = trade_pnl_stats(trades)
+    exits = _exit_bucket_counts(trades)
+    n_sess = len(valid_sessions)
+    tpd = round(st["trades"] / n_sess, 2) if n_sess else 0.0
+    return {
+        "config": spec_label,
+        "trades": st["trades"],
+        "trades_per_day": tpd,
+        "win_rate_pct": st["win_rate_pct"],
+        "targets": exits["TARGET"],
+        "sls": exits["SL"],
+        "opp_closes": exits["OPP_CLOSE"],
+        "gross_net_pts": st["net_spot_pts"],
+        "post_fee_net_pts": st["post_fee_net_pts"],
+        "profit_factor": st["profit_factor"],
+        "max_drawdown_pts": st["max_drawdown_pts"],
+        "student_t": st["student_t"],
+        "p_value": st["p_value"],
+        "monthly_post_fee": monthly_breakdown(trades, list(valid_sessions)),
+    }
+
+
+def run_structural_ablation_1y(valid_sessions: Sequence[str]) -> Dict[str, Any]:
+    from analyst.ema8_prototype_risk_regime_8510 import ChopBoxTracker
+    from analyst.ema8_prototype_8510 import load_ema8_prototype_cfg
+    from analyst.ema8_prototype_spot_replay_api_8510 import replay_session_spot
+    from analyst.ema8_prototype_structural_ablation_8510 import (
+        STRUCTURAL_SPECS,
+        SessionStructuralContext,
+    )
+
+    proto_block = baseline_replay_config().to_proto_block()
+    scanner_cfg = {"ema8_prototype": proto_block}
+    load_ema8_prototype_cfg(scanner_cfg)
+    n_sess = len(valid_sessions)
+    rows: List[Dict[str, Any]] = []
+    trades_by_config: Dict[str, List[Dict[str, Any]]] = {}
+    print(f"[Ablation] Pre-building structural context for {n_sess} sessions…")
+    ctx_by_day: Dict[str, SessionStructuralContext] = {}
+    for i, d in enumerate(valid_sessions, 1):
+        ctx_by_day[d] = SessionStructuralContext.build(MARKET_DB, d)
+        if i % 25 == 0 or i == n_sess:
+            print(f"  context {i}/{n_sess} sessions ready")
+
+    for spec in STRUCTURAL_SPECS:
+        print(f"\n[Ablation] Running {spec.label} across {n_sess} sessions…")
+        chop = ChopBoxTracker()
+        all_trades: List[Dict[str, Any]] = []
+        for session_day in valid_sessions:
+            ctx = ctx_by_day[session_day]
+            day_trades = replay_session_spot(
+                session_day,
+                ctx.bars,
+                ctx.df_15m,
+                ctx.day_to_1m,
+                scanner_cfg,
+                MARKET_DB,
+                proto_block,
+                chop_tracker=chop,
+                structural_spec=spec,
+                structural_ctx=ctx,
+            )
+            all_trades.extend(day_trades)
+        row = structural_config_metrics(spec.label, all_trades, valid_sessions)
+        rows.append(row)
+        trades_by_config[spec.label] = all_trades
+        print(
+            f"  → Trades={row['trades']} Win%={row['win_rate_pct']}% "
+            f"Net={row['gross_net_pts']:+.2f} PostFee={row['post_fee_net_pts']:+.2f} "
+            f"OPP={row['opp_closes']}"
+        )
+
+    baseline_monthly = {
+        r["month"]: r["post_fee_net_pts"] for r in (rows[0].get("monthly_post_fee") or []) if r.get("month")
+    }
+    best = max(rows, key=lambda r: float(r.get("post_fee_net_pts") or -1e18))
+    best_monthly = {r["month"]: r["post_fee_net_pts"] for r in (best.get("monthly_post_fee") or []) if r.get("month")}
+    months = sorted(set(baseline_monthly) | set(best_monthly))
+    monthly_compare = [
+        {
+            "month": m,
+            "baseline_post_fee": baseline_monthly.get(m, 0.0),
+            "top_config": best["config"],
+            "top_post_fee": best_monthly.get(m, 0.0),
+            "delta_top_minus_baseline": round(
+                float(best_monthly.get(m, 0.0)) - float(baseline_monthly.get(m, 0.0)), 2
+            ),
+        }
+        for m in months
+    ]
+
+    return {
+        "valid_sessions": n_sess,
+        "comparison": rows,
+        "top_config_by_post_fee": best["config"],
+        "monthly_post_fee_baseline_vs_top": monthly_compare,
+        "trades_by_config": {k: v for k, v in trades_by_config.items()},
+    }
+
+
+def print_structural_ablation_table(report: Dict[str, Any]) -> None:
+    print("\n" + "=" * 140)
+    print("1-Year Structural Ablation — Baseline Fixed 40/40 (246 sessions, local SQLite sec_id=13)")
+    print("=" * 140)
+    hdr = (
+        f"{'Config':<36} | {'Tr':>5} | {'Tr/D':>5} | {'Win%':>6} | "
+        f"{'TGT':>5} | {'SL':>5} | {'OPP':>5} | {'Net':>9} | {'PostFee':>10} | "
+        f"{'PF':>6} | {'MaxDD':>7} | {'t / p':>18}"
+    )
+    print(hdr)
+    print("-" * len(hdr))
+    for r in report.get("comparison") or []:
+        pf = r.get("profit_factor")
+        pf_s = f"{pf:.3f}" if pf is not None else "—"
+        ts = r.get("student_t")
+        ps = r.get("p_value")
+        t_p = f"{ts:.3f}/{ps:.4f}" if ts is not None and ps is not None else "—"
+        print(
+            f"{r.get('config', ''):<36} | {r.get('trades', 0):>5} | {r.get('trades_per_day', 0):>5.2f} | "
+            f"{r.get('win_rate_pct', 0):>5.1f}% | {r.get('targets', 0):>5} | {r.get('sls', 0):>5} | "
+            f"{r.get('opp_closes', 0):>5} | {r.get('gross_net_pts', 0):+9.2f} | "
+            f"{r.get('post_fee_net_pts', 0):+10.2f} | {pf_s:>6} | {r.get('max_drawdown_pts', 0):7.2f} | {t_p:>18}"
+        )
+
+    print("\n" + "=" * 100)
+    print(
+        f"Monthly post-fee net (pts): {report.get('top_config_by_post_fee')} vs (0) Baseline"
+    )
+    print("=" * 100)
+    print(f"{'Month':<8} | {'Baseline':>10} | {'Top config':>10} | {'Δ':>10}")
+    print("-" * 46)
+    for row in report.get("monthly_post_fee_baseline_vs_top") or []:
+        print(
+            f"{row.get('month', ''):<8} | {row.get('baseline_post_fee', 0):+10.2f} | "
+            f"{row.get('top_post_fee', 0):+10.2f} | {row.get('delta_top_minus_baseline', 0):+10.2f}"
+        )
+
+
+def write_structural_ablation_md(report: Dict[str, Any], path: Any) -> None:
+    from pathlib import Path
+
+    path = Path(path)
+    md = path.with_suffix(".md")
+    lines = [
+        "# 15m EMA8 Prototype — 1-Year Structural Ablation",
+        "",
+        f"Valid sessions: **{report.get('valid_sessions', 0)}**",
+        f"Top config (post-fee): **{report.get('top_config_by_post_fee', '')}**",
+        "",
+        "## Comparison",
+        "",
+        "| Config | Trades | Tr/Day | Win % | TARGET | SL | OPP | Net | Post-fee | PF | Max DD | t | p |",
+        "|--------|--------|--------|-------|--------|----|----|-----|----------|----|--------|---|---|",
+    ]
+    for r in report.get("comparison") or []:
+        pf = r.get("profit_factor")
+        pf_s = f"{pf:.3f}" if pf is not None else "—"
+        lines.append(
+            f"| {r.get('config')} | {r.get('trades')} | {r.get('trades_per_day')} | {r.get('win_rate_pct')}% | "
+            f"{r.get('targets')} | {r.get('sls')} | {r.get('opp_closes')} | {r.get('gross_net_pts'):+.2f} | "
+            f"{r.get('post_fee_net_pts'):+.2f} | {pf_s} | {r.get('max_drawdown_pts'):.2f} | "
+            f"{r.get('student_t')} | {r.get('p_value')} |"
+        )
+    lines.extend(["", "## Monthly post-fee: top vs baseline", ""])
+    lines.append("| Month | Baseline | Top | Δ |")
+    lines.append("|-------|----------|-----|---|")
+    for row in report.get("monthly_post_fee_baseline_vs_top") or []:
+        lines.append(
+            f"| {row.get('month')} | {row.get('baseline_post_fee'):+.2f} | "
+            f"{row.get('top_post_fee'):+.2f} | {row.get('delta_top_minus_baseline'):+.2f} |"
+        )
+    md.write_text("\n".join(lines), encoding="utf-8")

@@ -372,3 +372,79 @@ def test_trade_decision_audit_persists_for_export(tmp_path):
     assert len(rows) >= 1
     assert rows[-1]["event_type"] == "INTRABAR_EVAL"
     assert rows[-1]["reason_code"] == "ARMED_WAIT"
+
+
+def test_dhan_profile_200_23h_ahead_does_not_renew(monkeypatch):
+    from datetime import datetime, timedelta
+
+    from analyst.dhan_token_manager_8510 import ensure_dhan_token_healthy
+
+    IST = ZoneInfo("Asia/Kolkata")
+    renew_called = {"n": 0}
+    valid = (datetime.now(IST) + timedelta(hours=23)).strftime("%d/%m/%Y %H:%M")
+
+    class _Broker:
+        def is_configured(self):
+            return True
+
+        def _headers(self):
+            return {"access-token": "tok", "client-id": "111"}
+
+    class _Backend:
+        broker = _Broker()
+
+        def update_credentials(self, access_token=None, **kwargs):
+            renew_called["n"] += 1
+
+    async def _profile(*_a, **_k):
+        return (
+            {"tokenValidity": valid, "dataPlan": "Active", "activeSegment": "EQUITY"},
+            200,
+            "",
+        )
+
+    async def _renew(*_a, **_k):
+        renew_called["n"] += 1
+        return "SHOULD_NOT_USE"
+
+    monkeypatch.setattr("analyst.dhan_token_manager_8510._get_profile", _profile)
+    monkeypatch.setattr("analyst.dhan_token_manager_8510._renew_token", _renew)
+
+    res = asyncio.run(ensure_dhan_token_healthy(_Backend()))
+
+    assert res["action"] == "profile_ok"
+    assert renew_called["n"] == 0
+    assert float(res["hours_to_expiry"]) > 4.0
+
+
+def test_dhan_renew_under_4h_persists_without_attribute_error(monkeypatch, tmp_path):
+    from datetime import datetime, timedelta
+
+    from analyst.dhan_token_manager_8510 import ensure_dhan_token_healthy
+    from analyst.test_live_exit_orders_8510 import FakeBroker, make_test_backend
+
+    IST = ZoneInfo("Asia/Kolkata")
+    valid = (datetime.now(IST) + timedelta(hours=2)).strftime("%d/%m/%Y %H:%M")
+    b = make_test_backend(tmp_path, FakeBroker(configured=True))
+    saved: list = []
+
+    def _capture(access_token=None, **kwargs):
+        if access_token:
+            saved.append(access_token)
+        return {"ok": True}
+
+    b.broker.update_credentials = _capture  # type: ignore[method-assign]
+
+    async def _profile(*_a, **_k):
+        return ({"tokenValidity": valid, "dataPlan": "Active"}, 200, "")
+
+    async def _renew(*_a, **_k):
+        return "ROTATED_ACCESS_TOKEN_XYZ"
+
+    monkeypatch.setattr("analyst.dhan_token_manager_8510._get_profile", _profile)
+    monkeypatch.setattr("analyst.dhan_token_manager_8510._renew_token", _renew)
+
+    res = asyncio.run(ensure_dhan_token_healthy(b))
+
+    assert res["action"] == "refreshed_via_RenewToken"
+    assert saved == ["ROTATED_ACCESS_TOKEN_XYZ"]

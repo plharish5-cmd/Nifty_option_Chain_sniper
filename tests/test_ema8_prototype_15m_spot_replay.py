@@ -83,6 +83,21 @@ def test_risk_overlay_defaults_match_baseline():
     assert ov["chop_box_cooldown_enabled"] is False
 
 
+def test_structural_ribbon_filter_blocks_tight_ema():
+    from analyst.ema8_prototype_structural_ablation_8510 import (
+        SessionStructuralContext,
+        StructuralSpec,
+        structural_entry_allowed,
+    )
+
+    spec = StructuralSpec(2, "ribbon", ribbon_min_pts=4.0)
+    bar = {"ts": 1, "e4": 100.0, "e8": 99.0}
+    ctx = SessionStructuralContext(bars=[bar], df_15m=__import__("pandas").DataFrame(), day_to_1m={}, adx_by_ts={1: 30.0}, h1_closed=[])
+    assert structural_entry_allowed(spec, is_long=True, bar=bar, ctx=ctx, session_losses=0) is False
+    bar2 = {"ts": 1, "e4": 100.0, "e8": 95.0}
+    assert structural_entry_allowed(spec, is_long=True, bar=bar2, ctx=ctx, session_losses=0) is True
+
+
 def test_last_1y_chunker_max_85_days():
     from analyst.ema8_prototype_spot_1y_8510 import (
         DHAN_CHUNK_MAX_DAYS,

@@ -157,6 +157,8 @@ def replay_session_spot(
     market_db: Path,
     proto_block: Dict[str, Any],
     chop_tracker: Optional[ChopBoxTracker] = None,
+    structural_spec: Optional[Any] = None,
+    structural_ctx: Optional[Any] = None,
 ) -> List[Dict[str, Any]]:
     scanner_cfg = dict(scanner_cfg)
     scanner_cfg["ema8_prototype"] = proto_block
@@ -169,6 +171,8 @@ def replay_session_spot(
     tracker = chop_tracker or ChopBoxTracker()
     tracker.on_session_day(session_day)
     overlay = read_risk_overlay(scanner_cfg)
+    session_losses = 0
+    from analyst.ema8_prototype_structural_ablation_8510 import structural_entry_allowed
 
     events: List[Dict[str, Any]] = []
     with instrument_retouch(events, session_day, cfg):
@@ -233,6 +237,15 @@ def replay_session_spot(
             )
             for _sid, _sname, direc, tgt_pts, sl_pts, meta in filtered:
                 is_long = direc == "LONG"
+                if structural_spec is not None and structural_ctx is not None:
+                    if not structural_entry_allowed(
+                        structural_spec,
+                        is_long=is_long,
+                        bar=b,
+                        ctx=structural_ctx,
+                        session_losses=session_losses,
+                    ):
+                        continue
                 entry_spot = round(float(meta.get("entry_spot") or c), 2)
                 entry_ts = int(meta.get("entry_ts") or bar_open_ts)
                 e8_entry = round(float(meta.get("dynamic_e8_at_entry") or meta.get("e8") or e8), 2)
@@ -279,6 +292,8 @@ def replay_session_spot(
                     enabled=bool(overlay.get("chop_box_cooldown_enabled", False)),
                     range_pts=float(overlay.get("chop_box_range_pts") or 15.0),
                 )
+                if structural_spec is not None and structural_spec.max_losses_per_day > 0 and pnl < 0:
+                    session_losses += 1
     trades.sort(key=lambda t: t.get("entry_time_ist") or "")
     return trades
 

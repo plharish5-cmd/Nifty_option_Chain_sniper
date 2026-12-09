@@ -4685,6 +4685,23 @@ class QuantTerminalBackend:
             return False
         return True
 
+    def update_credentials(
+        self,
+        client_id: Optional[str] = None,
+        access_token: Optional[str] = None,
+        **kwargs: Any,
+    ) -> Dict[str, Any]:
+        """Persist Dhan credentials (delegates to DhanBroker; syncs self.cfg)."""
+        kw: Dict[str, Any] = dict(kwargs)
+        if client_id is not None:
+            kw["client_id"] = client_id
+        if access_token is not None:
+            kw["access_token"] = access_token
+        res = self.broker.update_credentials(**kw)
+        if getattr(self.broker, "cfg", None) is not None:
+            self.cfg = self.broker.cfg
+        return res
+
     def update_dhan_config(self, body: Dict[str, Any]) -> Dict[str, Any]:
         """Safely updates Dhan credentials and metadata into .env and config."""
         fixed_id = os.environ.get('DHAN_CLIENT_ID') or self.cfg.get('DHAN_CLIENT_ID') or self.cfg.get('dhan', {}).get('client_id')

@@ -30,6 +30,7 @@ REPLAY_DAYS = REPLAY_DAYS_DEFAULT
 REPORT_JSON = ROOT / "data/replay_ema8_prototype_15m_dec03_08.json"
 REPORT_NOV_JSON = ROOT / "data/replay_ema8_prototype_15m_nov2026.json"
 REPORT_1Y_JSON = ROOT / "data/replay_ema8_prototype_15m_1y.json"
+REPORT_1Y_ABLATION_JSON = ROOT / "data/replay_ema8_prototype_15m_1y_ablation.json"
 
 NOV_2026_REGULAR_DAYS: Tuple[str, ...] = (
     "2026-11-02",
@@ -573,6 +574,33 @@ def write_ablation_report(
     print(f"\nSaved: {path}\nSaved: {md}")
 
 
+def run_structural_ablation_1y_report() -> int:
+    import json
+
+    from analyst.ema8_prototype_spot_1y_8510 import (
+        LAST_1Y_FROM,
+        LAST_1Y_TO,
+        REPLAY_MIN_BARS,
+        dates_inclusive,
+        print_structural_ablation_table,
+        run_structural_ablation_1y,
+        write_structural_ablation_md,
+    )
+    from analyst.ema8_prototype_spot_replay_8510 import MARKET_DB, rth_bar_counts_in_range
+
+    counts = rth_bar_counts_in_range(MARKET_DB, LAST_1Y_FROM, LAST_1Y_TO)
+    valid = [d for d in dates_inclusive(LAST_1Y_FROM, LAST_1Y_TO) if counts.get(d, 0) >= REPLAY_MIN_BARS]
+    print(f"[Structural 1Y] Using {len(valid)} valid sessions ({LAST_1Y_FROM} → {LAST_1Y_TO}), source=local")
+    report = run_structural_ablation_1y(valid)
+    print_structural_ablation_table(report)
+    REPORT_1Y_ABLATION_JSON.parent.mkdir(parents=True, exist_ok=True)
+    slim = {k: v for k, v in report.items() if k != "trades_by_config"}
+    REPORT_1Y_ABLATION_JSON.write_text(json.dumps(slim, indent=2, default=str), encoding="utf-8")
+    write_structural_ablation_md(slim, REPORT_1Y_ABLATION_JSON)
+    print(f"\nSaved: {REPORT_1Y_ABLATION_JSON}\nSaved: {REPORT_1Y_ABLATION_JSON.with_suffix('.md')}")
+    return 0
+
+
 def run_last_1y_report(*, try_dhan: bool = True) -> int:
     import json
 
@@ -632,6 +660,11 @@ def main() -> int:
         action="store_true",
         help="Sync + baseline spot replay for 2025-12-09..2026-12-08 (saves 1y JSON/MD)",
     )
+    parser.add_argument(
+        "--structural-ablation-1y",
+        action="store_true",
+        help="Run 6 structural filter configs across the synced 1y window (local SQLite)",
+    )
     args = parser.parse_args()
 
     if args.nov_2026:
@@ -640,6 +673,9 @@ def main() -> int:
         days = resolve_replay_days(args)
 
     try:
+        if args.structural_ablation_1y:
+            return run_structural_ablation_1y_report()
+
         if args.last_1y:
             try_dhan = args.source in ("auto", "dhan")
             return run_last_1y_report(try_dhan=try_dhan)
