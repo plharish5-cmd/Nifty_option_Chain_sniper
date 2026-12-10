@@ -89,6 +89,10 @@ def load_env_safe() -> None:
 def save_env_safe(updates: Dict[str, str]) -> bool:
     """Updates .env safely preserving other variables and comments without leaking secrets."""
     env_file = ROOT / ".env"
+    if not env_file.exists():
+        for k, v in updates.items():
+            os.environ[k] = v
+        return False
     lines = []
     if env_file.exists():
         try:
@@ -1329,6 +1333,7 @@ class DhanBroker:
         self._cached_funds: Dict[str, Any] = {}
         self._backoff_until: float = 0.0
         self._backoff_delay: float = 3.0
+        self._token_expired_401_noted: bool = False
         self.LTP_TTL: float = 5.0
         self.market_db = ROOT / self.cfg.get("market_db_path", "ict_smc_app/backend/data/ict_smc.sqlite3")
         self._live_gate_backend: Any = None
@@ -1489,6 +1494,24 @@ class DhanBroker:
             "last_status": self.last_connected_status,
         }
 
+    def note_dhan_token_expired_401(self, endpoint: str) -> None:
+        """Single clear UI state when Dhan returns HTTP 401 (expired/invalid token)."""
+        if getattr(self, "_token_expired_401_noted", False):
+            return
+        self._token_expired_401_noted = True
+        msg = (
+            f"Dhan token rejected (HTTP 401) on {endpoint} — paste a fresh access token in 8510 settings."
+        )
+        self.last_connected_status = {
+            "ok": False,
+            "connected": False,
+            "dhan_connected": False,
+            "status": "DHAN_TOKEN_EXPIRED_401",
+            "message": msg,
+            "last_updated": datetime.now(IST).strftime("%H:%M:%S"),
+        }
+        log.error("[DHAN_TOKEN_EXPIRED_401] %s", endpoint)
+
     def update_credentials(
         self,
         client_id: Optional[str] = None,
@@ -1540,9 +1563,20 @@ class DhanBroker:
         if exp_info.get("token_expiry_utc"):
             updates["TOKEN_EXPIRY_UTC"] = exp_info["token_expiry_utc"]
 
-        # Persist to .env safely
+        if "DHAN_ACCESS_TOKEN" in updates and "DHAN_CLIENT_ID" not in updates:
+            cid = (
+                os.environ.get("DHAN_CLIENT_ID", "")
+                or str((self.cfg.get("dhan") or {}).get("DHAN_CLIENT_ID") or "")
+                or str((self.cfg.get("dhan") or {}).get("client_id") or "")
+                or str(self.cfg.get("DHAN_CLIENT_ID") or "")
+            ).strip()
+            if cid:
+                updates["DHAN_CLIENT_ID"] = cid
+
+        # Persist to .env safely (file write only when .env exists)
         if updates:
             save_env_safe(updates)
+            self._token_expired_401_noted = False
 
         # Permanent Disk Persistence inside analyst/terminal8510_config.json
         config_path = ROOT / "analyst" / "terminal8510_config.json"
@@ -2009,6 +2043,9 @@ class DhanBroker:
                 self._backoff_until = now + getattr(self, "_backoff_delay", 3.0)
                 self._backoff_delay = min(getattr(self, "_backoff_delay", 3.0) + 2.0, 15.0)
                 return out
+            if res.status_code == 401:
+                self.note_dhan_token_expired_401("/marketfeed/quote")
+                return out
             if res.status_code != 200:
                 log.debug("Marketfeed quote returned status %s", res.status_code)
                 return out
@@ -2119,6 +2156,9 @@ class DhanBroker:
                 self._backoff_delay = min(self._backoff_delay + 2.0, 15.0)
                 if _gate is not None:
                     _gate.note_rate_limited()
+                return self._ltp_cache
+            if res.status_code == 401:
+                self.note_dhan_token_expired_401("/marketfeed/ltp")
                 return self._ltp_cache
             log.debug("Marketfeed LTP returned status %s", res.status_code)
             return self._ltp_cache
@@ -2789,8 +2829,13 @@ class QuantTerminalBackend:
         self.ledger_db.parent.mkdir(parents=True, exist_ok=True)
         self._init_sqlite()
         self.homework_reconciler = HomeworkReconciler()
-        self.dhan_oi = DhanOIEngine(self.cfg.get('dhan_oi'), self.ledger_db,
-            expiry_provider=self.inst_mgr.get_nearest_expiry, headers_provider=self.broker._headers)
+        self.dhan_oi = DhanOIEngine(
+            self.cfg.get("dhan_oi"),
+            self.ledger_db,
+            expiry_provider=self.inst_mgr.get_nearest_expiry,
+            headers_provider=self.broker._headers,
+        )
+        self.dhan_oi.auth_failure_handler = self._dhan_oi_auth_failure
         self.writer_flow = self.dhan_oi
         self.oi_scraper = self.dhan_oi
         self._archive_lock = threading.Lock()
@@ -4700,6 +4745,7 @@ class QuantTerminalBackend:
         res = self.broker.update_credentials(**kw)
         if getattr(self.broker, "cfg", None) is not None:
             self.cfg = self.broker.cfg
+        self._sync_dhan_env_credentials_file()
         return res
 
     def update_dhan_config(self, body: Dict[str, Any]) -> Dict[str, Any]:
@@ -4724,7 +4770,28 @@ class QuantTerminalBackend:
             cred_kw["ip_whitelist_enabled"] = bool(body["ip_whitelist_enabled"])
         res = self.broker.update_credentials(**cred_kw)
         self.cfg = self.broker.cfg
+        self._sync_dhan_env_credentials_file()
         return self._public_dhan_status(res)
+
+    def _dhan_oi_auth_failure(self, endpoint: str, status_code: int) -> None:
+        if int(status_code) == 401:
+            self.broker.note_dhan_token_expired_401(endpoint)
+
+    def _sync_dhan_env_credentials_file(self) -> None:
+        """Keep .env DHAN_CLIENT_ID + DHAN_ACCESS_TOKEN aligned with live broker/env."""
+        env_file = ROOT / ".env"
+        if not env_file.exists():
+            return
+        load_env_safe()
+        sync: Dict[str, str] = {}
+        cid = str(os.environ.get("DHAN_CLIENT_ID") or "").strip()
+        tok = str(os.environ.get("DHAN_ACCESS_TOKEN") or "").strip()
+        if cid:
+            sync["DHAN_CLIENT_ID"] = cid
+        if tok and not tok.startswith("****"):
+            sync["DHAN_ACCESS_TOKEN"] = tok
+        if sync:
+            save_env_safe(sync)
 
     def update_dhan_whitelist_only(self, body: Dict[str, Any]) -> Dict[str, Any]:
         """Persist whitelisted IPv4 and enable flag without touching tokens or keys."""

@@ -70,7 +70,16 @@ class DhanOIEngine:
         headers=self.headers_provider() if self.headers_provider else {'access-token':os.environ.get('DHAN_ACCESS_TOKEN',''),'client-id':os.environ.get('DHAN_CLIENT_ID','')}
         if not headers.get('access-token'):raise ValueError('Dhan credentials unavailable')
         with httpx.Client(timeout=self.cfg['request_timeout_seconds']) as client:
-            response=client.post(self.base_url+path,json=payload,headers=headers);response.raise_for_status();return response.json()
+            response=client.post(self.base_url+path,json=payload,headers=headers)
+            if response.status_code == 401:
+                handler=getattr(self,'auth_failure_handler',None)
+                if callable(handler):
+                    try:
+                        handler(path,401)
+                    except Exception:
+                        logging.getLogger(__name__).exception('auth_failure_handler failed')
+            response.raise_for_status()
+            return response.json()
     def get_dhan_oi_bias(self,force=False):
         with self.lock:
             now=time.time()

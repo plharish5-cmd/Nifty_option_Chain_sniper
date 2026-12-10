@@ -18,6 +18,8 @@ KEEPALIVE_REST_MIN_INTERVAL_SEC = 2.5
 REST_CACHE_TTL_SEC = 2.0
 REST_TIMEOUT_SEC = 2.5
 SPOT_MAX_AGE_SEC = 5.0
+ENTRY_TRUST_CACHED_SPOT_SEC = 15.0
+MIN_VALID_NIFTY_SPOT = 10000.0
 # Keep-alive refreshes BEFORE the entry-block threshold so spot is already fresh
 # when a touch arrives, instead of a single cold at-entry REST attempt.
 SPOT_KEEPALIVE_AGE_SEC = 3.5
@@ -122,6 +124,11 @@ async def entry_rest_ltp_lookup(
             if res.status_code == 429:
                 gate.note_rate_limited()
                 return {}, _error_from_body(body, res.status_code)
+            if res.status_code == 401:
+                note = getattr(broker, "note_dhan_token_expired_401", None)
+                if callable(note):
+                    note("/marketfeed/ltp")
+                return {}, "DHAN_TOKEN_EXPIRED_401"
             if res.status_code != 200:
                 return {}, _error_from_body(body, res.status_code)
             data = body.get("data") if isinstance(body, dict) else None
@@ -134,6 +141,32 @@ async def entry_rest_ltp_lookup(
     except Exception as exc:
         log.warning("Entry REST LTP fallback failed: %s", exc)
         return {}, "timeout" if "timeout" in str(exc).lower() else str(exc)
+
+
+def trusted_cached_nifty_spot(
+    spot_blob: Optional[Dict[str, Any]],
+    *,
+    max_age_sec: float = ENTRY_TRUST_CACHED_SPOT_SEC,
+) -> Tuple[Optional[float], Optional[float]]:
+    """Recent in-memory/WebSocket spot usable for entry (avoids false STALE rejects)."""
+    if not isinstance(spot_blob, dict):
+        return None, None
+    try:
+        px = float(spot_blob.get("price") or 0.0)
+    except (TypeError, ValueError):
+        return None, None
+    if px <= MIN_VALID_NIFTY_SPOT:
+        return None, None
+    try:
+        ue = float(spot_blob.get("updated_epoch") or 0.0)
+    except (TypeError, ValueError):
+        return None, None
+    if ue <= 0:
+        return None, None
+    age = time.time() - ue
+    if age > float(max_age_sec):
+        return None, age
+    return px, age
 
 
 def spot_blob_needs_rest_fallback(spot_blob: Optional[Dict[str, Any]]) -> Tuple[bool, Optional[float]]:
@@ -154,6 +187,18 @@ async def recover_nifty_spot_for_entry(
     if not market_open:
         return True, ""
     blob = (getattr(backend, "cached_telemetry", None) or {}).get("spot")
+    trusted_px, trusted_age = trusted_cached_nifty_spot(blob)
+    if trusted_px is not None:
+        _apply_spot_to_backend(backend, trusted_px)
+        if trusted_age is not None and trusted_age > SPOT_MAX_AGE_SEC:
+            log.info(
+                "Spot entry using cached NIFTY %.2f (%.1fs old, trusted <=%.0fs)",
+                trusted_px,
+                trusted_age,
+                ENTRY_TRUST_CACHED_SPOT_SEC,
+            )
+        return True, ""
+
     needs, age = spot_blob_needs_rest_fallback(blob)
     if not needs:
         return True, ""
@@ -163,6 +208,17 @@ async def recover_nifty_spot_for_entry(
     )
     spot = float(prices.get(str(NIFTY_IDX_SEC_ID)) or prices.get(NIFTY_IDX_SEC_ID) or 0.0)
     if err or spot <= 0:
+        trusted_px, trusted_age = trusted_cached_nifty_spot(blob)
+        if trusted_px is not None:
+            _apply_spot_to_backend(backend, trusted_px)
+            age_txt = f"{trusted_age:.1f}s" if trusted_age is not None else "unknown"
+            log.info(
+                "Spot entry using cached NIFTY %.2f after REST miss (%s); age %s",
+                trusted_px,
+                err or "no price",
+                age_txt,
+            )
+            return True, f"Using cached spot ({age_txt}); REST failed"
         age_s = f"{age:.1f}s" if age is not None else "unknown"
         return False, f"Spot feed STALE ({age_s}) — REST fallback failed"
     now = time.time()

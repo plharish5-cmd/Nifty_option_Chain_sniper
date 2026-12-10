@@ -607,3 +607,66 @@ def test_live_structural_allows_config4_aligned_entry(tmp_path, monkeypatch):
     assert ok is True
     assert code == ""
     assert det == ""
+
+
+def test_recover_spot_uses_trusted_cache_when_rest_fails(monkeypatch):
+    import asyncio
+    import time
+    import types
+
+    from analyst.dhan_spot_rest_fallback_8510 import recover_nifty_spot_for_entry
+
+    async def _fail_rest(*_a, **_k):
+        return {}, "HTTP 401"
+
+    monkeypatch.setattr(
+        "analyst.dhan_spot_rest_fallback_8510.entry_rest_ltp_lookup",
+        _fail_rest,
+    )
+
+    b = types.SimpleNamespace()
+    b.broker = types.SimpleNamespace(is_configured=lambda: True)
+    b.cached_telemetry = {
+        "spot": {
+            "price": 25123.5,
+            "is_stale": True,
+            "updated_epoch": time.time() - 8.0,
+            "status": "STALE",
+        }
+    }
+
+    ok, _msg = asyncio.run(recover_nifty_spot_for_entry(b, market_open=True))
+    assert ok is True
+    assert b.cached_telemetry["spot"]["is_stale"] is False
+    assert float(b.cached_telemetry["spot"]["price"]) > 10000
+
+
+def test_dhan_token_expired_401_logged_once():
+    from analyst.terminal8510_backend import DhanBroker
+
+    b = DhanBroker("https://api.dhan.co/v2", {})
+    b.note_dhan_token_expired_401("/marketfeed/ltp")
+    assert b.last_connected_status.get("status") == "DHAN_TOKEN_EXPIRED_401"
+    b.note_dhan_token_expired_401("/optionchain")
+    assert b.last_connected_status.get("status") == "DHAN_TOKEN_EXPIRED_401"
+
+
+def test_update_credentials_writes_client_id_with_token(tmp_path, monkeypatch):
+    from analyst.terminal8510_backend import DhanBroker
+
+    env_path = tmp_path / ".env"
+    env_path.write_text("DHAN_CLIENT_ID=111222333\nDHAN_ACCESS_TOKEN=oldtok\n", encoding="utf-8")
+    monkeypatch.setattr(
+        "analyst.terminal8510_backend.ROOT",
+        tmp_path,
+    )
+    cfg_path = tmp_path / "analyst" / "terminal8510_config.json"
+    cfg_path.parent.mkdir(parents=True)
+    cfg_path.write_text('{"dhan": {"client_id": "111222333"}}', encoding="utf-8")
+
+    broker = DhanBroker("https://api.dhan.co/v2", {"dhan": {"client_id": "111222333"}})
+    broker.update_credentials(access_token="new_access_token_value_xyz")
+
+    text = env_path.read_text(encoding="utf-8")
+    assert "DHAN_CLIENT_ID=111222333" in text
+    assert "DHAN_ACCESS_TOKEN=new_access_token_value_xyz" in text

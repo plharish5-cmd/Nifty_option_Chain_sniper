@@ -120,7 +120,13 @@
           "volume_oi": true
         }
       },
-      "arm_mode": "cross_only"
+      "arm_mode": "any_close",
+      "trailing_mode": "fixed_40",
+      "htf_1h_trend_gate_enabled": true,
+      "min_ribbon_sep_pts": 4.0,
+      "cutoff_enabled": false,
+      "chop_box_cooldown_enabled": false,
+      "be_lock_trigger_pts": 0.0
     },
     "desk8600_board": {
       "sources": {},

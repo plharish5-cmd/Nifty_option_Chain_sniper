@@ -68,6 +68,8 @@ def merge_ema8_prototype_desk_defaults(scanner_cfg: Dict[str, Any]) -> None:
         block["arm_mode"] = "any_close"
     if "trailing_mode" not in block:
         block["trailing_mode"] = TRAILING_FIXED_40
+    if "retouch_requires_away" not in block:
+        block["retouch_requires_away"] = False
     for k, v in RISK_OVERLAY_DEFAULTS.items():
         if k not in block:
             block[k] = v
