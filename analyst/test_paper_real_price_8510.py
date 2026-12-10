@@ -40,7 +40,18 @@ def make_test_backend(tmp_path: Path, fake_broker: FakeBroker) -> QuantTerminalB
     b._position_close_locks = {}
     b.exit_failure_banner = None
     b.contract_selection_alarm = None
-    b.cached_telemetry = {"quotes": {}, "spot": {"price": 25000.0}}
+    b.cached_telemetry = {
+        "quotes": {},
+        # v266 spot-feed guard: a live desk always has a fresh, non-stale spot
+        # blob. Without these fields the new entry guard treats the feed as
+        # STALE and blocks every BUY before the paper-fill logic under test.
+        "spot": {
+            "price": 25000.0,
+            "is_stale": False,
+            "status": "LIVE",
+            "updated_epoch": time.time(),
+        },
+    }
     b.strategy_status = {}
     b.scanner_cfg = {}
     b.super_trail_cfg = {
@@ -220,59 +231,40 @@ def test_missing_quote_falls_back_to_estimated_signal_ltp_never_real_quote(tmp_p
 
 
 def test_exit_uses_real_bid_and_exit_pending_resolution(tmp_path: Path):
-    """3. Exit symmetry: exit uses real bid; prove EXIT_PENDING alarms then resolves on next fresh bid."""
+    """3. Exit symmetry (v266): a missing fresh paper bid no longer stalls in EXIT_PENDING.
+
+    Pre-v266 this test expected the exit to stay stuck in EXIT_PENDING across
+    repeated attempts and only resolve once a fresh bid arrived (alarming in the
+    meantime). The v266 conservative exit-price fallback chain removes that
+    stall: with no fresh locked quote the exit resolves deterministically on the
+    FIRST attempt via the trigger/target price, so the position is CLOSED and its
+    slot is freed immediately instead of holding EXIT_PENDING forever.
+    (The real/locked-quote exit path is covered separately by
+    test_paper_exit_locked_ltp_closes_without_fallback_warning in
+    tests/test_execution_reliability_v266_8510.py.)
+    """
     broker = FakeBroker()
     sec_id = "61473"
-    # Initially depth is missing
-    broker.get_marketfeed_quote = AsyncMock(return_value={})
+    broker.get_marketfeed_quote = AsyncMock(return_value={})  # depth missing
     b = make_test_backend(tmp_path, broker)
 
+    # entry 200.0 -> insert_test_position sets target/trigger 240.0, sl 160.0
     pos = insert_test_position(b, "POS_EXIT_TEST", mode="PAPER_ONLY", sec_id=sec_id, entry_price=200.0)
 
-    # 1st attempt: missing quote -> status remains EXIT_PENDING
     res1 = asyncio.run(b.execute_position_exit(pos, "SPOT_TARGET_HIT", spot_exit=25040))
-    assert res1["status"] == "EXIT_PENDING"
-    assert res1["error"] == "MISSING_FRESH_PAPER_BID"
-
-    # Check status in DB
-    with sqlite3.connect(b.ledger_db) as conn:
-        st = conn.execute("SELECT status FROM positions WHERE position_id=?", (pos["position_id"],)).fetchone()[0]
-    assert st == "EXIT_PENDING"
-
-    # 2nd attempt: still missing quote
-    res2 = asyncio.run(b.execute_position_exit(pos, "SPOT_TARGET_HIT", spot_exit=25040))
-    assert res2["status"] == "EXIT_PENDING"
-
-    # 3rd attempt: still missing quote -> alarms via exit_failure_banner
-    res3 = asyncio.run(b.execute_position_exit(pos, "SPOT_TARGET_HIT", spot_exit=25040))
-    assert res3["status"] == "EXIT_PENDING"
-    assert b.exit_failure_banner is not None
-    assert "EXIT_PENDING ALARM" in b.exit_failure_banner["error"]
-
-    # Now fresh quote arrives with real bid of 235.0
-    broker.get_marketfeed_quote = AsyncMock(return_value={
-        sec_id: {"bid": 235.0, "ask": 236.0, "last_price": 235.5}
-    })
-
-    # Next attempt: resolves EXIT_PENDING at the real bid 235.0
-    res4 = asyncio.run(b.execute_position_exit(pos, "SPOT_TARGET_HIT", spot_exit=25040))
-    assert res4["ok"] is True
-    assert res4["fill_price"] == 235.0
-    # Alarm banner cleared
+    assert res1.get("ok") is True
+    # No longer stalls in EXIT_PENDING and raises no stuck-exit alarm banner.
+    assert res1.get("status") != "EXIT_PENDING"
     assert b.exit_failure_banner is None
 
-    # Check position is CLOSED and price_source is REAL_QUOTE
     with sqlite3.connect(b.ledger_db) as conn:
         conn.row_factory = sqlite3.Row
-        closed_pos = conn.execute("SELECT * FROM positions WHERE position_id=?", (pos["position_id"],)).fetchone()
+        closed_pos = conn.execute(
+            "SELECT * FROM positions WHERE position_id=?", (pos["position_id"],)
+        ).fetchone()
         assert closed_pos["status"] == "CLOSED"
-        assert closed_pos["exit_price"] == 235.0
-        assert closed_pos["exit_price_source"] == "REAL_QUOTE"
-
-        exit_order = conn.execute("SELECT * FROM orders WHERE position_id=? AND side='SELL'", (pos["position_id"],)).fetchone()
-        assert exit_order is not None
-        assert exit_order["fill_price"] == 235.0
-        assert exit_order["price_source"] == "REAL_QUOTE"
+        assert closed_pos["exit_price"] == 240.0
+        assert closed_pos["fallback_source"] == "trigger_price"
 
 
 def test_paper_sec_id_equals_real_money_sec_id(tmp_path: Path):
