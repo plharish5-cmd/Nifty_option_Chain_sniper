@@ -24,6 +24,8 @@ MIN_OPTIONCHAIN_GAP_SEC = 3.6
 MARKETFEED_429_BACKOFF_SEC = 2.5
 OPTIONCHAIN_429_BACKOFF_SEC = 6.0
 EXPIRYLIST_CACHE_TTL_SEC = 6 * 3600.0
+IN_FLIGHT_TTL_SEC = 20.0
+MONO_SKEW_TOLERANCE_SEC = 1.0
 
 _DEFAULT_GAPS = {
     "marketfeed": MIN_MARKETFEED_GAP_SEC,
@@ -63,26 +65,76 @@ def _state_path(bucket: str) -> Path:
     return _pace_path(f"{bucket}.json")
 
 
+def _empty_state() -> dict:
+    return {
+        "last_complete_wall": 0.0,
+        "backoff_until_wall": 0.0,
+        "in_flight": 0,
+        "in_flight_since_wall": 0.0,
+    }
+
+
+def normalize_pace_state(data: dict) -> dict:
+    """Sanitize persisted pace JSON (reboot mono skew + stale in_flight)."""
+    now_mono = time.monotonic()
+    now_wall = time.time()
+    lcm = float(data.get("last_complete_mono") or data.get("last_mono") or 0.0)
+    bum = float(data.get("backoff_until_mono") or 0.0)
+    if lcm > now_mono + MONO_SKEW_TOLERANCE_SEC or bum > now_mono + MONO_SKEW_TOLERANCE_SEC:
+        lcm = 0.0
+        bum = 0.0
+
+    lcw = float(data.get("last_complete_wall") or 0.0)
+    buw = float(data.get("backoff_until_wall") or 0.0)
+    if lcw <= 0.0 and lcm > 0.0 and lcm <= now_mono:
+        lcw = now_wall - (now_mono - lcm)
+    if buw <= 0.0 and bum > 0.0 and bum <= now_mono:
+        buw = now_wall - (now_mono - bum)
+
+    in_flight = int(data.get("in_flight") or 0)
+    since_wall = float(data.get("in_flight_since_wall") or 0.0)
+    since_mono = float(data.get("in_flight_since_mono") or 0.0)
+    if since_wall <= 0.0 and since_mono > 0.0:
+        if since_mono > now_mono + MONO_SKEW_TOLERANCE_SEC:
+            since_wall = 0.0
+        elif since_mono <= now_mono:
+            since_wall = now_wall - (now_mono - since_mono)
+    if in_flight and since_wall > 0.0 and (now_wall - since_wall) > IN_FLIGHT_TTL_SEC:
+        in_flight = 0
+        since_wall = 0.0
+
+    return {
+        "last_complete_wall": max(0.0, lcw),
+        "backoff_until_wall": max(0.0, buw),
+        "in_flight": in_flight,
+        "in_flight_since_wall": max(0.0, since_wall) if in_flight else 0.0,
+    }
+
+
 def _load_state(path: Path) -> dict:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-        return {
-            "last_complete_mono": float(data.get("last_complete_mono") or data.get("last_mono") or 0.0),
-            "backoff_until_mono": float(data.get("backoff_until_mono") or 0.0),
-            "in_flight": int(data.get("in_flight") or 0),
-        }
+        return normalize_pace_state(data if isinstance(data, dict) else {})
     except Exception:
-        return {"last_complete_mono": 0.0, "backoff_until_mono": 0.0, "in_flight": 0}
+        return _empty_state()
 
 
 def _save_state(path: Path, state: dict) -> None:
+    now_wall = time.time()
+    now_mono = time.monotonic()
     path.write_text(
         json.dumps(
             {
-                "last_complete_mono": float(state.get("last_complete_mono") or 0.0),
-                "backoff_until_mono": float(state.get("backoff_until_mono") or 0.0),
+                "last_complete_wall": float(state.get("last_complete_wall") or 0.0),
+                "backoff_until_wall": float(state.get("backoff_until_wall") or 0.0),
                 "in_flight": int(state.get("in_flight") or 0),
-                "wall": time.time(),
+                "in_flight_since_wall": float(state.get("in_flight_since_wall") or 0.0),
+                "last_complete_mono": now_mono,
+                "backoff_until_mono": float(state.get("backoff_until_mono") or 0.0),
+                "in_flight_since_mono": float(state.get("in_flight_since_mono") or 0.0)
+                if int(state.get("in_flight") or 0)
+                else 0.0,
+                "wall": now_wall,
             }
         ),
         encoding="utf-8",
@@ -110,17 +162,18 @@ def _acquire_slot(path: Path, lock_name: str, min_gap: float) -> None:
         wait_s = 0.0
         with _exclusive_pace_lock(lock_name):
             st = _load_state(path)
-            now = time.monotonic()
+            now_wall = time.time()
             if int(st.get("in_flight") or 0):
                 wait_s = 0.02
-            elif now < float(st.get("backoff_until_mono") or 0.0):
-                wait_s = min(0.05, float(st["backoff_until_mono"]) - now)
+            elif now_wall < float(st.get("backoff_until_wall") or 0.0):
+                wait_s = min(0.05, float(st["backoff_until_wall"]) - now_wall)
             else:
-                gap = float(min_gap) - (now - float(st.get("last_complete_mono") or 0.0))
+                gap = float(min_gap) - (now_wall - float(st.get("last_complete_wall") or 0.0))
                 if gap > 0:
                     wait_s = gap
                 else:
                     st["in_flight"] = 1
+                    st["in_flight_since_wall"] = now_wall
                     _save_state(path, st)
                     return
         if wait_s > 0:
@@ -129,14 +182,16 @@ def _acquire_slot(path: Path, lock_name: str, min_gap: float) -> None:
     with _exclusive_pace_lock(lock_name):
         st = _load_state(path)
         st["in_flight"] = 1
+        st["in_flight_since_wall"] = time.time()
         _save_state(path, st)
 
 
 def _release_slot(path: Path, lock_name: str) -> None:
     with _exclusive_pace_lock(lock_name):
         st = _load_state(path)
-        st["last_complete_mono"] = time.monotonic()
+        st["last_complete_wall"] = time.time()
         st["in_flight"] = 0
+        st["in_flight_since_wall"] = 0.0
         _save_state(path, st)
 
 
@@ -152,8 +207,8 @@ def note_dhan_rate_limited(bucket: str, *, status_code: int = 429) -> None:
     path = _state_path(bucket)
     with _exclusive_pace_lock(bucket):
         st = _load_state(path)
-        until = time.monotonic() + float(extra)
-        st["backoff_until_mono"] = max(float(st.get("backoff_until_mono") or 0.0), until)
+        until = time.time() + float(extra)
+        st["backoff_until_wall"] = max(float(st.get("backoff_until_wall") or 0.0), until)
         _save_state(path, st)
 
 

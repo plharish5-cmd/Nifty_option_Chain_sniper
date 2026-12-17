@@ -1,6 +1,7 @@
 """Cross-process Dhan pacing helpers."""
 from __future__ import annotations
 
+import json
 import threading
 import time
 
@@ -11,8 +12,9 @@ from analyst.dhan_cross_process_pace_8510 import (
     load_cached_expirylist,
     note_dhan_rate_limited,
     paced_dhan_request,
+    normalize_pace_state,
     reset_pace_state_for_tests,
-    wait_charts_intraday_slot,
+    _state_path,
 )
 
 
@@ -90,3 +92,35 @@ def test_expirylist_cached_per_session_day(tmp_path, monkeypatch):
 
 def test_default_marketfeed_gap_constant():
     assert MIN_MARKETFEED_GAP_SEC >= 1.25
+
+
+def test_stale_in_flight_expires_after_ttl(tmp_path, monkeypatch):
+    monkeypatch.setenv("DHAN_PACE_DIR", str(tmp_path))
+    reset_pace_state_for_tests()
+    path = _state_path("marketfeed")
+    path.write_text(
+        json.dumps(
+            {
+                "in_flight": 1,
+                "in_flight_since_wall": time.time() - 25.0,
+            }
+        )
+    )
+    t0 = time.monotonic()
+    with paced_dhan_request("marketfeed", 0.05):
+        pass
+    assert time.monotonic() - t0 < 1.5
+
+
+def test_reboot_resets_future_monotonic_fields(tmp_path, monkeypatch):
+    monkeypatch.setenv("DHAN_PACE_DIR", str(tmp_path))
+    reset_pace_state_for_tests()
+    future_mono = time.monotonic() + 500.0
+    st = normalize_pace_state({"last_complete_mono": future_mono, "in_flight": 0})
+    assert st["last_complete_wall"] == 0.0
+    path = _state_path("marketfeed")
+    path.write_text(json.dumps({"last_complete_mono": future_mono, "in_flight": 0}))
+    t0 = time.monotonic()
+    with paced_dhan_request("marketfeed", 0.05):
+        pass
+    assert time.monotonic() - t0 < 0.5
