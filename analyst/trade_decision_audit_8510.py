@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import logging
 import sqlite3
+import time
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -11,6 +12,43 @@ from zoneinfo import ZoneInfo
 
 log = logging.getLogger("trade_decision_audit_8510")
 IST = ZoneInfo("Asia/Kolkata")
+_AUDIT_THROTTLE_SEC = 60.0
+
+
+def _trade_audit_throttled(
+    backend: Any,
+    *,
+    event_type: str,
+    reason_code: str,
+    detail: str,
+    lane: str,
+    context: Optional[Dict[str, Any]] = None,
+) -> bool:
+    """Return True when an identical row was logged recently (observability only)."""
+    ctx = context or {}
+    bar_key = ""
+    try:
+        from analyst.ema8_prototype_8510 import current_nse_15m_open_ts
+
+        bar_key = str(current_nse_15m_open_ts(datetime.now(IST)))
+    except Exception:
+        bar_key = ""
+    signature = "|".join(
+        [
+            str(lane),
+            str(event_type),
+            str(reason_code),
+            str(ctx.get("direction") or ctx.get("armed") or ""),
+            bar_key,
+            str(detail or "")[:160],
+        ]
+    )
+    store = backend.__dict__.setdefault("_trade_decision_audit_seen", {})
+    now = time.monotonic()
+    if now - float(store.get(signature, -1e20)) < _AUDIT_THROTTLE_SEC:
+        return True
+    store[signature] = now
+    return False
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS trade_decision_audit (
@@ -46,6 +84,15 @@ def record_trade_decision(
     context: Optional[Dict[str, Any]] = None,
     session_day: Optional[str] = None,
 ) -> bool:
+    if _trade_audit_throttled(
+        backend,
+        event_type=event_type,
+        reason_code=reason_code,
+        detail=detail,
+        lane=lane,
+        context=context,
+    ):
+        return False
     try:
         at = datetime.now(IST)
         day = str(session_day or at.date().isoformat())

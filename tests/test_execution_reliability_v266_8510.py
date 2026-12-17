@@ -651,6 +651,30 @@ def test_dhan_token_expired_401_logged_once():
     assert b.last_connected_status.get("status") == "DHAN_TOKEN_EXPIRED_401"
 
 
+def test_trade_decision_audit_throttles_repeat_intrabar(tmp_path):
+    from analyst.trade_decision_audit_8510 import read_trade_decisions, record_trade_decision
+    from analyst.test_live_exit_orders_8510 import FakeBroker, make_test_backend
+
+    b = make_test_backend(tmp_path, FakeBroker(configured=False))
+    ok1 = record_trade_decision(
+        b,
+        event_type="INTRABAR_EVAL",
+        reason_code="ARMED_WAIT",
+        detail="armed LONG blocked HTF",
+        context={"armed": True, "direction": "LONG"},
+    )
+    ok2 = record_trade_decision(
+        b,
+        event_type="INTRABAR_EVAL",
+        reason_code="ARMED_WAIT",
+        detail="armed LONG blocked HTF",
+        context={"armed": True, "direction": "LONG"},
+    )
+    assert ok1 is True
+    assert ok2 is False
+    assert len(read_trade_decisions(b.ledger_db, limit=5)) == 1
+
+
 def test_update_credentials_writes_client_id_with_token(tmp_path, monkeypatch):
     from analyst.terminal8510_backend import DhanBroker
 

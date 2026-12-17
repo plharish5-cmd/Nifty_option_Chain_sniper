@@ -163,6 +163,18 @@ class DhanREST:
         for attempt in range(retries + 1):
             await b.wait()
             try:
+                try:
+                    from analyst.dhan_cross_process_pace_8510 import (
+                        wait_marketfeed_slot,
+                        wait_optionchain_slot,
+                    )
+
+                    if "optionchain" in path:
+                        wait_optionchain_slot()
+                    elif "marketfeed" in path:
+                        wait_marketfeed_slot()
+                except Exception:
+                    pass
                 h = self.headers()
                 if extra_headers:
                     h.update(extra_headers)
@@ -221,8 +233,26 @@ class DhanREST:
         return _arrays_to_candles(d)
 
     async def expiry_list(self, scrip: int = 13, seg: str = "IDX_I") -> List[str]:
+        from ..timeutil import now_epoch
+
+        today = time.strftime("%Y-%m-%d", time.gmtime(now_epoch() + 19800))
+        try:
+            from analyst.dhan_cross_process_pace_8510 import cache_expirylist, load_cached_expirylist
+
+            cached = load_cached_expirylist(today)
+            if cached:
+                return cached
+        except Exception:
+            pass
         d = await self._call("POST", "/optionchain/expirylist", "chain", {"UnderlyingScrip": scrip, "UnderlyingSeg": seg})
-        return list(d.get("data") or [])
+        exps = list(d.get("data") or [])
+        try:
+            from analyst.dhan_cross_process_pace_8510 import cache_expirylist
+
+            cache_expirylist(today, exps)
+        except Exception:
+            pass
+        return exps
 
     async def option_chain(self, expiry: str, scrip: int = 13, seg: str = "IDX_I") -> Dict[str, Any]:
         d = await self._call("POST", "/optionchain", "chain",

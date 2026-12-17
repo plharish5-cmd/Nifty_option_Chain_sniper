@@ -162,12 +162,22 @@ def _add_columns(c: sqlite3.Connection) -> None:
 def execmany(sql: str, rows: Iterable[tuple]) -> None:
     with _lock:
         c = conn()
-        c.execute("BEGIN")
+        batch = list(rows)
+        if not batch:
+            return
         try:
-            c.executemany(sql, rows)
-            c.execute("COMMIT")
+            if c.in_transaction:
+                c.executemany(sql, batch)
+            else:
+                c.execute("BEGIN")
+                c.executemany(sql, batch)
+                c.execute("COMMIT")
         except Exception:
-            c.execute("ROLLBACK")
+            if c.in_transaction:
+                try:
+                    c.execute("ROLLBACK")
+                except sqlite3.OperationalError:
+                    pass
             raise
 
 

@@ -88,8 +88,16 @@ def build_1h_data(df_1m: pd.DataFrame, cfg: Optional[Dict[str, Any]] = None, as_
     closed_mask = agg_df["is_closed"]
     agg_df["ema8"] = 0.0
     if closed_mask.any():
-        agg_df.loc[closed_mask, "ema8"] = agg_df.loc[closed_mask, "close"].ewm(span=ema_period, adjust=False).mean()
-        agg_df["ema8"] = agg_df["ema8"].replace(0.0, pd.NA).ffill().fillna(0.0)
+        ema_closed = (
+            agg_df.loc[closed_mask, "close"]
+            .astype("float64", copy=False)
+            .ewm(span=ema_period, adjust=False)
+            .mean()
+        )
+        agg_df.loc[closed_mask, "ema8"] = ema_closed.to_numpy()
+        ema_series = pd.to_numeric(agg_df["ema8"], errors="coerce")
+        ema_series = ema_series.mask(ema_series == 0.0, pd.NA)
+        agg_df["ema8"] = ema_series.ffill().fillna(0.0).astype("float64")
     return agg_df
 
 class Strategy1h8EmaEvaluator:

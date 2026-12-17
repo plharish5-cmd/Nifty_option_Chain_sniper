@@ -318,11 +318,6 @@ class EmaProximityEngine:
         today_iso = datetime.now(IST).strftime("%Y-%m-%d")
         filter_key = str(filter_state).upper().strip()
         tf_key = timeframe.lower().strip()
-        if is_live and candles_input is None:
-            cache_key = (tf_key, filter_key, int(time.time()) // 2)
-            if self._live_matrix_cache_key == cache_key and self._live_matrix_cache_payload is not None:
-                return self._live_matrix_cache_payload
-
         # Determine inputs
         if isinstance(candles_input, str):
             target_date = candles_input
@@ -354,6 +349,11 @@ class EmaProximityEngine:
         # v1.9.4c: bail out BEFORE computing anything on an empty frame.
         if df_1m is None or df_1m.empty:
             return no_data(str(target_date), timeframe)
+
+        if is_live and candles_input is None:
+            cache_key = (tf_key, filter_key, int(df_1m["ts"].iloc[-1]))
+            if self._live_matrix_cache_key == cache_key and self._live_matrix_cache_payload is not None:
+                return self._live_matrix_cache_payload
 
         if live_spot and float(live_spot) > 0 and not df_1m.empty and (is_live or target_date == today_iso):
             curr_spot = float(live_spot)
@@ -915,7 +915,8 @@ class EmaProximityEngine:
             "latest": latest_row,
         }
         if is_live and candles_input is None:
-            self._live_matrix_cache_key = (tf_key, filter_key, int(time.time()) // 2)
+            last_1m = int(df_1m["ts"].iloc[-1]) if df_1m is not None and not df_1m.empty else 0
+            self._live_matrix_cache_key = (tf_key, filter_key, last_1m)
             self._live_matrix_cache_payload = result
         return result
 

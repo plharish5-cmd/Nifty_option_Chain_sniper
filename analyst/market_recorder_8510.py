@@ -481,6 +481,12 @@ class MarketRecorder:
             seen={r[0] for r in c.execute('SELECT security_id FROM contract_tick WHERE ts=?',(int(time.time())//60*60,))}
         contracts=[c for c in contracts if str(c.get('security_id','')).isdigit() and str(c['security_id']) not in seen]
         if not contracts:return
+        from analyst.dhan_cross_process_pace_8510 import wait_marketfeed_slot
+        from analyst.marketfeed_scheduler_8510 import get_gate
+
+        wait_marketfeed_slot()
+        gate = get_gate(self.backend.broker)
+        gate.note_external_send()
         import httpx
         # Read-only endpoint; independent worker timeout/backoff never touches execution state.
         with httpx.Client(timeout=self.cfg['quote_timeout_seconds']) as client:

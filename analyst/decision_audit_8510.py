@@ -105,7 +105,14 @@ def record(backend, sig, stage, reason, *, lane=None, state=None):
         signature = hashlib.sha256(json.dumps([lane, sig.get('direction'), stage, reason_key, settings], sort_keys=True, default=str).encode()).hexdigest()
         last = backend.__dict__.setdefault('_decision_audit_seen', {})
         now = time.monotonic()
-        if stage in ('STATE', 'TOUCH_BLOCKED', 'WAITING', 'BLOCKED') and now - last.get(signature, -1e20) < RULES['repeat_state_seconds']:
+        if stage in (
+            'STATE',
+            'TOUCH_BLOCKED',
+            'WAITING',
+            'BLOCKED',
+            'CANDIDATE',
+            'EVALUATING',
+        ) and now - last.get(signature, -1e20) < RULES['repeat_state_seconds']:
             return False
         at = datetime.now(IST)
         session_day = str(

@@ -79,6 +79,18 @@ def test_touch_blocked_and_order_outcomes_do_reach_user_log(tmp_path):
     assert b.log_ema8_prototype_event.call_count == 2
 
 
+def test_candidate_intrabar_spam_deduplicated(tmp_path):
+    b = backend(tmp_path)
+    state = {
+        "direction": "LONG",
+        "actions": [{"type": "RETOUCH_SEEN"}],
+        "armed": True,
+        "block_reason": "armed CE waiting retouch",
+    }
+    assert record_evaluation(b, "prototype", state)
+    assert record_evaluation(b, "prototype", state) is False
+
+
 def test_genuinely_different_block_reason_is_not_collapsed(tmp_path):
     """Dedup must not hide a different gate: two different reasons within the
     window both persist (only identical-modulo-numbers repeats collapse)."""

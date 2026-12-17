@@ -2126,6 +2126,9 @@ class DhanBroker:
             return self._ltp_cache
 
         async def _post_marketfeed_ltp() -> Dict[str, float]:
+            from analyst.dhan_cross_process_pace_8510 import wait_marketfeed_slot
+
+            wait_marketfeed_slot()
             async with ipv4_async_client(4.0) as client:
                 res = await client.post(
                     f"{self.base_url}/marketfeed/ltp",
@@ -5256,6 +5259,15 @@ class QuantTerminalBackend:
                     )
                     if isinstance(payload, dict) and payload.get("ok"):
                         self._ema_live_cross_cache = payload
+                if self.ema_proximity_matrix_enabled() and self.ema_proximity_engine and spot > 0:
+                    mono = time.monotonic()
+                    if mono - float(getattr(self, "_ema_matrix_poll_mono", 0.0)) >= 55.0:
+                        await asyncio.to_thread(
+                            self.ema_proximity_engine.compute_matrix,
+                            "LIVE",
+                            "1m",
+                        )
+                        self._ema_matrix_poll_mono = mono
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
@@ -7186,7 +7198,8 @@ class QuantTerminalBackend:
     def evaluate_candle_dataframe(
         self,
         df: pd.DataFrame,
-        spot_price: Optional[float] = None
+        spot_price: Optional[float] = None,
+        asof_15m_open_ts: Optional[int] = None,
     ) -> List[Dict[str, Any]]:
         """
         Evaluates 4 core institutional strategies over candle dataframe:
@@ -7206,7 +7219,7 @@ class QuantTerminalBackend:
                 df_work["dt"] = pd.to_datetime(df_work["ts"], unit="s", utc=True).dt.tz_convert("Asia/Kolkata")
                 df_work = df_work.set_index("dt")
 
-        # 15m / 1H — NSE session anchored (09:15); entries on last CLOSED 15m bar only (iloc[-2]).
+        # 15m / 1H — NSE session anchored (09:15); entries on last CLOSED 15m bar only.
         b15 = resample_nse_15m(df_work)
         if len(b15) < 11:
             return []
@@ -7215,7 +7228,18 @@ class QuantTerminalBackend:
             log.info("SKIPPED_NOT_15M evaluate_candle_dataframe entry_tf=%s", entry_tf)
             return []
 
-        bar_ci = -2  # last fully closed 15m candle
+        from analyst.live_15m_closed_eval_8510 import (
+            append_prompt_boundary_forming_bar,
+            resolve_bar_ci_for_scanner,
+        )
+
+        if asof_15m_open_ts is None and bool(
+            self.scanner_cfg.get("prompt_boundary_close_eval", True)
+        ):
+            b15 = append_prompt_boundary_forming_bar(self, b15, df)
+        bar_ci = resolve_bar_ci_for_scanner(asof_15m_open_ts)
+        if len(b15) < abs(bar_ci) + 1:
+            return []
         b60 = resample_nse_1h(df_work)
 
         # 15m Technicals
@@ -8093,8 +8117,9 @@ class QuantTerminalBackend:
                 return df
             df = df.iloc[::-1].reset_index(drop=True)
             if asof_15m_open_ts is not None:
-                cutoff = int(asof_15m_open_ts) + 900
-                df = df[df["ts"] <= cutoff].copy()
+                from analyst.live_15m_closed_eval_8510 import filter_1m_for_closed_15m
+
+                df = filter_1m_for_closed_15m(df, int(asof_15m_open_ts))
             return df
         except Exception as exc:
             log.debug("Scanner 1m load failed: %s", exc)
@@ -8116,11 +8141,16 @@ class QuantTerminalBackend:
         if closed_open_ts <= 0:
             return []
         last = int(self._last_live_eval_closed_15m_ts or 0)
-        if closed_open_ts <= last:
+        slots_from_ws = [t for t in ws_slots if t > 0 and t > last]
+        if closed_open_ts <= last and not slots_from_ws:
             return []
         max_catch = int(self.scanner_cfg.get("scanner_catchup_max_15m_bars", 12) or 12)
         if last <= 0:
-            return [closed_open_ts]
+            out = [closed_open_ts] if closed_open_ts > 0 else []
+            for t in slots_from_ws:
+                if t not in out:
+                    out.append(t)
+            return sorted(set(out))
         slots: List[int] = []
         t = last + 900
         while t <= closed_open_ts:
@@ -8161,7 +8191,11 @@ class QuantTerminalBackend:
         if spot_price is None or float(spot_price) <= 0:
             spot_price = float(df["close"].iloc[-1])
         try:
-            return self.evaluate_candle_dataframe(df, spot_price=spot_price)
+            return self.evaluate_candle_dataframe(
+                df,
+                spot_price=spot_price,
+                asof_15m_open_ts=asof_15m_open_ts,
+            )
         except Exception as e:
             log.debug("Strategy scanner evaluate error: %s", e)
             return []

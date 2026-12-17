@@ -110,6 +110,9 @@ async def entry_rest_ltp_lookup(
         # Reservation is held across the await: a second coroutine blocks here
         # and then spaces off THIS send, instead of both firing in one second.
         async with gate.slot():
+            from analyst.dhan_cross_process_pace_8510 import wait_marketfeed_slot
+
+            wait_marketfeed_slot()
             async with ipv4_async_client(REST_TIMEOUT_SEC) as client:
                 res = await client.post(
                     f"{base}/marketfeed/ltp",
