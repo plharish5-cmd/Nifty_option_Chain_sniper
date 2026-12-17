@@ -48,6 +48,19 @@ def test_expand_settings_forward_fill():
     assert rows[1]["context"]["selected_settings"] == {"a": 1}
 
 
+def test_expand_settings_id_desc_page_hash_first():
+    """Newest row hash-only, older row in same LIMIT page has full JSON."""
+    rows = expand_settings_in_audit_rows(
+        [
+            {"id": 100, "context": {"selected_settings_hash": "h1"}},
+            {"id": 99, "context": {"selected_settings_hash": "h1"}},
+            {"id": 50, "context": {"selected_settings": {"z": 9}, "selected_settings_hash": "h1"}},
+        ]
+    )
+    assert rows[0]["context"]["selected_settings"] == {"z": 9}
+    assert rows[1]["context"]["selected_settings"] == {"z": 9}
+
+
 def test_connect_ledger_audit_failfast_timeout(tmp_path):
     from analyst.decision_audit_8510 import RULES
     from analyst.ledger_sqlite_8510 import AUDIT_FAILFAST_BUSY_TIMEOUT_MS, connect_ledger_audit_failfast

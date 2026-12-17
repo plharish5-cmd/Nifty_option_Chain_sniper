@@ -37,18 +37,25 @@ def compact_selected_settings(
 
 
 def expand_settings_in_audit_rows(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """Forward-fill selected_settings for hash-only rows (API/UI compatibility)."""
+    """Fill hash-only rows from any full snapshot in the same result page (id DESC safe).
+
+    API reads use ORDER BY id DESC LIMIT N, so newer hash-only STATE rows often appear
+    before the older row that still carries full selected_settings on the same page.
+    """
     by_hash: Dict[str, Any] = {}
-    out: List[Dict[str, Any]] = []
     for r in rows:
-        row = dict(r)
-        ctx = dict(row.get("context") or {})
+        ctx = r.get("context") or {}
         full = ctx.get("selected_settings")
         h = ctx.get("selected_settings_hash")
         if isinstance(full, dict) and h:
             by_hash[str(h)] = full
-        elif h and str(h) in by_hash and "selected_settings" not in ctx:
-            ctx = dict(ctx)
+
+    out: List[Dict[str, Any]] = []
+    for r in rows:
+        row = dict(r)
+        ctx = dict(row.get("context") or {})
+        h = ctx.get("selected_settings_hash")
+        if "selected_settings" not in ctx and h and str(h) in by_hash:
             ctx["selected_settings"] = by_hash[str(h)]
         row["context"] = ctx
         out.append(row)

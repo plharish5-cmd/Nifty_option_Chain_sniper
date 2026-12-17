@@ -13,9 +13,16 @@ def apply_ledger_pragmas(
     conn: sqlite3.Connection,
     *,
     busy_timeout_ms: int = DEFAULT_BUSY_TIMEOUT_MS,
+    read_only: bool = False,
 ) -> None:
-    """Enable WAL + normal sync so readers do not block writers for long."""
+    """Read paths: busy_timeout (+ query_only). Write paths: WAL + synchronous=NORMAL."""
     conn.execute(f"PRAGMA busy_timeout={int(busy_timeout_ms)}")
+    if read_only:
+        try:
+            conn.execute("PRAGMA query_only=ON")
+        except sqlite3.Error:
+            pass
+        return
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA synchronous=NORMAL")
 
@@ -35,7 +42,7 @@ def connect_ledger(
         )
     else:
         conn = sqlite3.connect(db_path, timeout=float(timeout_sec))
-    apply_ledger_pragmas(conn, busy_timeout_ms=busy_timeout_ms)
+    apply_ledger_pragmas(conn, busy_timeout_ms=busy_timeout_ms, read_only=read_only)
     return conn
 
 

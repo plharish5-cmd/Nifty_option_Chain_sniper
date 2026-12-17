@@ -76,6 +76,7 @@ def record(backend, sig, stage, reason, *, lane=None, state=None):
             if key in cfg:
                 settings[key] = cfg[key]
         row = state or {}
+        safe_settings = _safe(settings)
         context = _safe({'evaluator_state': row,
                          'candidate': sig, 'desk_live_armed': bool(getattr(backend, '_real_money_enabled', False)),
                          'desk_execution_mode': getattr(backend, 'execution_mode', None),
@@ -85,8 +86,8 @@ def record(backend, sig, stage, reason, *, lane=None, state=None):
                          'lane_lock': getattr(getattr(backend, '_ema_lane_lock', None), 'holder', None)})
         from analyst.audit_settings_compact_8510 import compact_selected_settings, settings_fingerprint
 
-        compact_selected_settings(backend, context, settings, stage=str(stage))
-        settings_fp = settings_fingerprint(settings)
+        compact_selected_settings(backend, context, safe_settings, stage=str(stage))
+        settings_fp = settings_fingerprint(safe_settings)
         text = str(reason or 'No reason supplied by evaluator')
         extra = row.get('extra') or {}
         oi = extra.get('oi_filters') or sig.get('reversal_oi_telemetry') or {}
