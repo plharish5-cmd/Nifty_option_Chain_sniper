@@ -66,6 +66,8 @@ def record(backend, sig, stage, reason, *, lane=None, state=None):
         row = state or {}
         context = _safe({'selected_settings': settings, 'evaluator_state': row,
                          'candidate': sig, 'desk_live_armed': bool(getattr(backend, '_real_money_enabled', False)),
+                         'desk_execution_mode': getattr(backend, 'execution_mode', None),
+                         'orders_routed_paper_default': not bool(getattr(backend, '_real_money_enabled', False)),
                          'kill_switch_active': bool(getattr(backend, 'kill_switch_active', False)),
                          'directional_bias': getattr(backend, 'directional_bias', None),
                          'lane_lock': getattr(getattr(backend, '_ema_lane_lock', None), 'holder', None)})
@@ -166,19 +168,31 @@ def record_evaluation(backend, lane, row, signals=()):
 
 
 def read(db, day=None, lane=None, limit=None):
+    rows, _err = read_with_status(db, day=day, lane=lane, limit=limit)
+    return rows
+
+
+def read_with_status(db, day=None, lane=None, limit=None):
     limit = max(1, min(int(limit or RULES['default_read_limit']), RULES['max_read_limit']))
     day = day or datetime.now(IST).date().isoformat()
     if not Path(db).is_file():
-        return []
+        return [], None
     try:
-        with sqlite3.connect(f'file:{db}?mode=ro', uri=True, timeout=1) as c:
+        from analyst.ledger_sqlite_8510 import connect_ledger
+
+        with connect_ledger(str(db), read_only=True, timeout_sec=1.0, busy_timeout_ms=1000) as c:
             c.row_factory = sqlite3.Row
             where = 'session_day=?'
             args = [day]
             if lane:
                 where += ' AND lane=?'
                 args.append(lane)
-            rows = c.execute('SELECT * FROM strategy_decision_audit WHERE ' + where + ' ORDER BY id DESC LIMIT ?', (*args, limit)).fetchall()
-        return [dict(r) | {'context': json.loads(r['context_json'])} for r in rows]
-    except sqlite3.Error:
-        return []
+            rows = c.execute(
+                'SELECT * FROM strategy_decision_audit WHERE ' + where + ' ORDER BY id DESC LIMIT ?',
+                (*args, limit),
+            ).fetchall()
+        out = [dict(r) | {'context': json.loads(r['context_json'])} for r in rows]
+        return out, None
+    except sqlite3.Error as exc:
+        log.warning('strategy_decision_audit read failed: %s', exc)
+        return [], str(exc)

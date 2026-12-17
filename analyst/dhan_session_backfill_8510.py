@@ -50,6 +50,9 @@ def fetch_intraday_1m(
     last_err = ""
     for attempt in range(MAX_RETRIES):
         try:
+            from analyst.dhan_cross_process_pace_8510 import wait_charts_intraday_slot
+
+            wait_charts_intraday_slot()
             with httpx.Client(timeout=20.0) as client:
                 resp = client.post(url, json=payload, headers=headers)
             if resp.status_code == 429:
@@ -119,6 +122,9 @@ def fetch_intraday_range(
     last_err = ""
     for attempt in range(MAX_RETRIES):
         try:
+            from analyst.dhan_cross_process_pace_8510 import wait_charts_intraday_slot
+
+            wait_charts_intraday_slot()
             with httpx.Client(timeout=60.0) as client:
                 resp = client.post(url, json=payload, headers=headers)
             if resp.status_code == 429:

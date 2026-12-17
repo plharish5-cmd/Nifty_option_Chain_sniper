@@ -7,7 +7,7 @@ import sqlite3
 import time
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 from zoneinfo import ZoneInfo
 
 log = logging.getLogger("trade_decision_audit_8510")
@@ -72,6 +72,14 @@ def ensure_trade_decision_audit(conn: sqlite3.Connection) -> None:
             conn.execute(SCHEMA)
     except sqlite3.Error:
         conn.execute(SCHEMA)
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS ix_trade_decision_audit_day_id "
+        "ON trade_decision_audit(session_day, id)"
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS ix_trade_decision_audit_lane_day_id "
+        "ON trade_decision_audit(lane, session_day, id)"
+    )
 
 
 def record_trade_decision(
@@ -97,7 +105,9 @@ def record_trade_decision(
         at = datetime.now(IST)
         day = str(session_day or at.date().isoformat())
         payload = context or {}
-        with sqlite3.connect(backend.ledger_db, timeout=5) as conn:
+        from analyst.ledger_sqlite_8510 import connect_ledger
+
+        with connect_ledger(str(backend.ledger_db), timeout_sec=2.0, busy_timeout_ms=2000) as conn:
             ensure_trade_decision_audit(conn)
             conn.execute(
                 """
@@ -202,12 +212,24 @@ def read_trade_decisions(
     lane: Optional[str] = None,
     limit: int = 2000,
 ) -> List[Dict[str, Any]]:
+    rows, _err = read_trade_decisions_with_status(db, day=day, lane=lane, limit=limit)
+    return rows
+
+
+def read_trade_decisions_with_status(
+    db: Any,
+    day: Optional[str] = None,
+    lane: Optional[str] = None,
+    limit: int = 2000,
+) -> Tuple[List[Dict[str, Any]], Optional[str]]:
     day = day or datetime.now(IST).date().isoformat()
     limit = max(1, min(int(limit), 10000))
     if not Path(db).is_file():
-        return []
+        return [], None
     try:
-        with sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=2) as conn:
+        from analyst.ledger_sqlite_8510 import connect_ledger
+
+        with connect_ledger(str(db), read_only=True, timeout_sec=1.0, busy_timeout_ms=1000) as conn:
             conn.row_factory = sqlite3.Row
             where = "session_day=?"
             args: List[Any] = [day]
@@ -215,7 +237,7 @@ def read_trade_decisions(
                 where += " AND lane=?"
                 args.append(lane)
             rows = conn.execute(
-                f"SELECT * FROM trade_decision_audit WHERE {where} ORDER BY id ASC LIMIT ?",
+                f"SELECT * FROM trade_decision_audit WHERE {where} ORDER BY id DESC LIMIT ?",
                 (*args, limit),
             ).fetchall()
         out = []
@@ -226,6 +248,8 @@ def read_trade_decisions(
             except json.JSONDecodeError:
                 d["context"] = {}
             out.append(d)
-        return out
-    except sqlite3.Error:
-        return []
+        out.reverse()
+        return out, None
+    except sqlite3.Error as exc:
+        log.warning("trade_decision_audit read failed: %s", exc)
+        return [], str(exc)

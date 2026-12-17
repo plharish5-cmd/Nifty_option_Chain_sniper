@@ -123,6 +123,9 @@ class DhanFeedBridge:
         # Try both IDX_I and fallback segment
         for seg in (self.exchange_segment, self.fallback_segment):
             try:
+                from analyst.dhan_cross_process_pace_8510 import wait_marketfeed_slot
+
+                wait_marketfeed_slot()
                 url = f"{config.base_url()}/marketfeed/quote"
                 payload = json.dumps({seg: [int(self.security_id)]}).encode("utf-8")
                 req = urllib.request.Request(

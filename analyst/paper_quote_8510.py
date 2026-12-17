@@ -102,6 +102,9 @@ async def _desk_parity_marketfeed_quote(broker: Any, sec_int: int, timeout: floa
         from analyst.dhan_ipv4_guard_8510 import ipv4_async_client
 
         async with (_gate.slot() if _gate is not None else _nullslot()):
+            from analyst.dhan_cross_process_pace_8510 import wait_marketfeed_slot
+
+            wait_marketfeed_slot()
             async with ipv4_async_client(timeout) as client:
                 res = await client.post(
                     f"{base}/marketfeed/quote",

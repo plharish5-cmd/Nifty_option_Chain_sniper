@@ -392,9 +392,14 @@ async def api_writer_bias_gate_post(req: Request):
 @app.get("/api/audit/decisions")
 async def api_trade_decision_audit(day: str = "", lane: str = "", limit: int = 2000):
     """Complete prototype decision trace (SQLite trade_decision_audit) for CSV export."""
-    from analyst.trade_decision_audit_8510 import read_trade_decisions
+    from analyst.trade_decision_audit_8510 import read_trade_decisions_with_status
 
-    rows = read_trade_decisions(backend.ledger_db, day or None, lane or None, limit)
+    rows, err = read_trade_decisions_with_status(backend.ledger_db, day or None, lane or None, limit)
+    if err:
+        return JSONResponse(
+            status_code=503,
+            content={"ok": False, "error": err, "rows": [], "note": "trade_decision_audit read failed"},
+        )
     return JSONResponse(
         content={
             "ok": True,
@@ -408,8 +413,20 @@ async def api_trade_decision_audit(day: str = "", lane: str = "", limit: int = 2
 async def api_decision_audit(day: str = "", lane: str = "", limit: int = 100):
     """v254: why each lane (Prototype / Reversal / 1H Flagship) took or skipped a
     trade — recorded decisions only. Missing past diagnostics are not invented."""
-    from analyst.decision_audit_8510 import read
-    return JSONResponse(content={"ok": True, "rows": read(backend.ledger_db, day or None, lane or None, limit),
+    from analyst.decision_audit_8510 import read_with_status
+
+    rows, err = read_with_status(backend.ledger_db, day or None, lane or None, limit)
+    if err:
+        return JSONResponse(
+            status_code=503,
+            content={
+                "ok": False,
+                "error": err,
+                "rows": [],
+                "note": "strategy_decision_audit read failed",
+            },
+        )
+    return JSONResponse(content={"ok": True, "rows": rows,
         "note": "Recorded decisions only. Log-only OI is not a blocker. An accepted order response is not proof of a real broker fill."})
 
 

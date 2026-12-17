@@ -22,7 +22,7 @@ import asyncio
 import time
 from typing import Any, Dict, Optional
 
-DEFAULT_MIN_INTERVAL_SEC = 1.1
+DEFAULT_MIN_INTERVAL_SEC = 1.15
 DEFAULT_BACKOFF_START_SEC = 3.0
 DEFAULT_BACKOFF_MAX_SEC = 15.0
 

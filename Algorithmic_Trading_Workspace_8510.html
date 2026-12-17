@@ -4957,7 +4957,9 @@ input[type=checkbox],input[type=radio] { min-width:14px; min-height:14px; }
                 const query=new URLSearchParams({limit:'2000',day:document.getElementById('decisionAuditDay').value,lane:document.getElementById('decisionAuditLane').value});
                 const response=await fetch('/api/scanner/decision-audit?'+query,{cache:'no-store'});
                 if (!response.ok) throw new Error('Decision audit unavailable — backend update may need activation');
-                const data=await response.json(); decisionAuditRows=data.rows || []; body.replaceChildren();
+                const data=await response.json();
+                if (!data.ok) throw new Error(data.error || 'Decision audit read failed');
+                decisionAuditRows=data.rows || []; body.replaceChildren();
                 for(const r of decisionAuditRows) {
                     const tr=document.createElement('tr');
                     for(const text of [formatDeskTimestamp(r.recorded_at),r.lane+' / '+(r.side || '—'),r.stage]) {
@@ -4975,6 +4977,10 @@ input[type=checkbox],input[type=radio] { min-width:14px; min-height:14px; }
             } finally {decisionAuditLoading=false;}
         }
         function downloadDecisionAudit() {
+            if (!decisionAuditRows.length) {
+                alert('No decision audit rows loaded — reload the panel first. An empty export usually means the database read failed or timed out.');
+                return;
+            }
             const cell=x=>'"'+String(x ?? '').replaceAll('"','""')+'"';
             const rows=[['Time','Lane','Side','Decision','Reason','Settings and readings'],...decisionAuditRows.map(r=>[r.recorded_at,r.lane,r.side,r.stage,r.reason,JSON.stringify(r.context)])];
             const blob=new Blob(['﻿'+rows.map(r=>r.map(cell).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'});

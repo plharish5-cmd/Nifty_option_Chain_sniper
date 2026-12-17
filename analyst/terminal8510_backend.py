@@ -799,7 +799,15 @@ def flagship_sr_exit_trigger(
     return None
 
 
-FIXED_SPOT_OR_OPTION_EXIT_PREFIXES = ("EMA8_PROTOTYPE", "STAGE_2", "STAGE_3", "CROSSOVER", "DESK8600_TICKET")
+FIXED_SPOT_OR_OPTION_EXIT_PREFIXES = (
+    "EMA8_PROTOTYPE",
+    "STAGE_2",
+    "STAGE_3",
+    "CROSSOVER",
+    "DESK8600_TICKET",
+    "PA_SR",
+    "H1_8EMA",
+)
 
 
 def uses_fixed_spot_or_option_exit(strategy_id: Any) -> bool:
@@ -1761,6 +1769,9 @@ class DhanBroker:
                     spot = 0.0
                     fut = 0.0
                     try:
+                        from analyst.dhan_cross_process_pace_8510 import wait_marketfeed_slot
+
+                        wait_marketfeed_slot()
                         req_payload = {"IDX_I": [13], "NSE_FNO": [int(fut_sec_id)]}
                         res_ltp = await asyncio.wait_for(
                             client.post(f"{self.base_url}/marketfeed/ltp", json=req_payload, headers=self._headers()),
@@ -2035,6 +2046,9 @@ class DhanBroker:
         if now < getattr(self, "_backoff_until", 0.0):
             return out
         try:
+            from analyst.dhan_cross_process_pace_8510 import wait_marketfeed_slot
+
+            wait_marketfeed_slot()
             async with ipv4_async_client(4.0) as client:
                 res = await client.post(f"{self.base_url}/marketfeed/quote",
                                         json=segment_ids, headers=self._headers())
@@ -3182,7 +3196,9 @@ class QuantTerminalBackend:
 
     def _init_sqlite(self) -> None:
         try:
-            with sqlite3.connect(self.ledger_db) as conn:
+            from analyst.ledger_sqlite_8510 import connect_ledger
+
+            with connect_ledger(str(self.ledger_db), timeout_sec=10.0) as conn:
                 cur = conn.cursor()
                 cur.execute("""
                 CREATE TABLE IF NOT EXISTS orders (
@@ -8404,7 +8420,19 @@ class QuantTerminalBackend:
                     )
                     continue
 
-                if "FLAGSHIP" in str(strat_id).upper():
+                try:
+                    from analyst.homework_open_gate_8510 import homework_entry_blocked
+
+                    hw_block, hw_why = homework_entry_blocked(self.ledger_db, strat_id, sig)
+                    if hw_block:
+                        self._record_ema_entry_decision(sig, "BLOCKED", hw_why)
+                        log.info("[HOMEWORK GATE] %s (%s) — %s", sig.get("setup_name"), strat_id, hw_why)
+                        self.mark_signal_outcome(signal_uid, False, skip_reason=hw_why)
+                        continue
+                except Exception as exc:
+                    log.warning("Homework open gate skipped (%s)", type(exc).__name__)
+
+                if "FLAGSHIP" in str(strat_id).upper() or sid_u.startswith("H1_8EMA"):
                     ok_risk, risk_reason = self._flagship_risk_allows_entry()
                     if not ok_risk:
                         self._record_ema_entry_decision(sig, "BLOCKED", f"Flagship risk: {risk_reason}")
@@ -8577,7 +8605,10 @@ class QuantTerminalBackend:
                         "engine_risk_pts": sig.get("engine_risk_pts"),
                         "sr_interaction": sig.get("sr_interaction"),
                     }
-                elif "FLAGSHIP" in str(sig.get("strategy_id", "")).upper() and spot_entry > 0:
+                elif (
+                    ("FLAGSHIP" in str(sig.get("strategy_id", "")).upper() or sid_u.startswith("H1_8EMA"))
+                    and spot_entry > 0
+                ):
                     spot_ctx = {
                         "strategy_id": sig.get("strategy_id"),
                         "spot_entry": spot_entry,
@@ -11535,7 +11566,7 @@ class QuantTerminalBackend:
                         # v1.9.4c Matrix Scalp spot context. NULL for every
                         # other strategy, so nothing is implied where no spot
                         # rule exists.
-                        (spot_context or {}).get("strategy_id"),
+                        (spot_context or {}).get("strategy_id") or strategy_id,
                         (spot_context or {}).get("spot_entry"),
                         (spot_context or {}).get("spot_target_level"),
                         (spot_context or {}).get("spot_stop_level"),

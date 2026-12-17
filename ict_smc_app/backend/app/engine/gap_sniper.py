@@ -114,6 +114,9 @@ def fetch_dhan_live_quotes(hub: Optional[Any] = None, oct_sid: int = 48704, nov_
     cid = config.env("DHAN_CLIENT_ID")
     if token and cid:
         try:
+            from analyst.dhan_cross_process_pace_8510 import wait_marketfeed_slot
+
+            wait_marketfeed_slot()
             url = "https://api.dhan.co/v2/marketfeed/ltp"
             payload = json.dumps({
                 "IDX_I": [5024, 13],

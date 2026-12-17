@@ -165,6 +165,7 @@ class DhanREST:
             try:
                 try:
                     from analyst.dhan_cross_process_pace_8510 import (
+                        wait_charts_intraday_slot,
                         wait_marketfeed_slot,
                         wait_optionchain_slot,
                     )
@@ -173,6 +174,8 @@ class DhanREST:
                         wait_optionchain_slot()
                     elif "marketfeed" in path:
                         wait_marketfeed_slot()
+                    elif "charts/intraday" in path:
+                        wait_charts_intraday_slot()
                 except Exception:
                     pass
                 h = self.headers()
