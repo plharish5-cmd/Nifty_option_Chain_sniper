@@ -10,8 +10,8 @@
     "DHAN_CLIENT_ID": "1112377935",
     "TOKEN_EXPIRY_UTC": "2026-12-08T15:50:33Z",
     "token_expiry_utc": "2026-12-08T15:50:33Z",
-    "DHAN_ACCESS_TOKEN": "eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzUxMiJ9.eyJ1c2VyUmVnaW9uIjoiUjEiLCJpc3MiOiJkaGFuIiwicGFydG5lcklkIjoiIiwiZXhwIjoxNzk2NzQ1MDMzLCJpYXQiOjE3OTY2NTg2MzMsInRva2VuQ29uc3VtZXJUeXBlIjoiU0VMRiIsIndlYmhvb2tVcmwiOiIiLCJkaGFuQ2xpZW50SWQiOiIxMTEyMzc3OTM1In0.VyH5xHvYM1P8neAFTpfIQNsEgd8nJ8XhpEzwCrQ6EyLINAnzylpptpUEXPJ3YJQgX0kfyVuHH8QF_coAdQr8dg",
-    "access_token": "eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzUxMiJ9.eyJ1c2VyUmVnaW9uIjoiUjEiLCJpc3MiOiJkaGFuIiwicGFydG5lcklkIjoiIiwiZXhwIjoxNzk2NzQ1MDMzLCJpYXQiOjE3OTY2NTg2MzMsInRva2VuQ29uc3VtZXJUeXBlIjoiU0VMRiIsIndlYmhvb2tVcmwiOiIiLCJkaGFuQ2xpZW50SWQiOiIxMTEyMzc3OTM1In0.VyH5xHvYM1P8neAFTpfIQNsEgd8nJ8XhpEzwCrQ6EyLINAnzylpptpUEXPJ3YJQgX0kfyVuHH8QF_coAdQr8dg",
+    "DHAN_ACCESS_TOKEN": "",
+    "access_token": "",
     "ip_whitelist_enabled": true
   },
   "scrip_master_url": "https://images.dhan.co/api-data/api-scrip-master.csv",
@@ -489,5 +489,5 @@
   },
   "algo_strike_selection_evidence": "Harish explicitly requested LONG_CE_ITM disabled on 2026-11-07; other strike selection entries unchanged.",
   "TOKEN_EXPIRY_UTC": "2026-12-08T15:50:33Z",
-  "DHAN_ACCESS_TOKEN": "eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzUxMiJ9.eyJ1c2VyUmVnaW9uIjoiUjEiLCJpc3MiOiJkaGFuIiwicGFydG5lcklkIjoiIiwiZXhwIjoxNzk2NzQ1MDMzLCJpYXQiOjE3OTY2NTg2MzMsInRva2VuQ29uc3VtZXJUeXBlIjoiU0VMRiIsIndlYmhvb2tVcmwiOiIiLCJkaGFuQ2xpZW50SWQiOiIxMTEyMzc3OTM1In0.VyH5xHvYM1P8neAFTpfIQNsEgd8nJ8XhpEzwCrQ6EyLINAnzylpptpUEXPJ3YJQgX0kfyVuHH8QF_coAdQr8dg"
+  "DHAN_ACCESS_TOKEN": ""
 }

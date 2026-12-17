@@ -61,10 +61,35 @@ def test_stale_spot_recovers_via_rest():
     assert float(backend.cached_telemetry["spot"]["price"]) == 25872.35
 
 
-def test_stale_spot_rest_failure_stays_fail_closed():
+def test_cached_spot_within_trust_window_accepted_even_if_rest_fails():
+    """(a) Trust-window boundary: a sane cached spot (> 10,000) that is <= 15s old
+    is accepted for entry even when the REST fallback would fail. This is the
+    6e32846 stabilization that removed the false 'Spot feed STALE' rejections —
+    the cached quote short-circuits before any REST call."""
     _reset_throttle_for_tests()
     backend = SimpleNamespace(
         cached_telemetry={"spot": {"price": 25870.0, "updated_epoch": time.time() - 12.0}},
+        broker=_broker(),
+    )
+    with patch(
+        "analyst.dhan_spot_rest_fallback_8510.entry_rest_ltp_lookup",
+        new_callable=AsyncMock,
+        return_value=({}, "RL001"),
+    ) as rest:
+        ok, why = asyncio.run(recover_nifty_spot_for_entry(backend, market_open=True))
+    assert ok is True
+    assert why == ""
+    rest.assert_not_awaited()
+    assert float(backend.cached_telemetry["spot"]["price"]) == 25870.0
+
+
+def test_stale_spot_rest_failure_stays_fail_closed():
+    """(b) Beyond the 15s trust window, a failed REST fallback still fails closed.
+    The trust window only relaxes the guard inside <= ENTRY_TRUST_CACHED_SPOT_SEC;
+    a 20s-old cache with no REST price must NOT enter."""
+    _reset_throttle_for_tests()
+    backend = SimpleNamespace(
+        cached_telemetry={"spot": {"price": 25870.0, "updated_epoch": time.time() - 20.0}},
         broker=_broker(),
     )
     with patch(
