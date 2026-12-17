@@ -102,17 +102,19 @@ async def _desk_parity_marketfeed_quote(broker: Any, sec_int: int, timeout: floa
         from analyst.dhan_ipv4_guard_8510 import ipv4_async_client
 
         async with (_gate.slot() if _gate is not None else _nullslot()):
-            from analyst.dhan_cross_process_pace_8510 import wait_marketfeed_slot
+            from analyst.dhan_cross_process_pace_8510 import note_dhan_rate_limited, paced_dhan_request_async
 
-            wait_marketfeed_slot()
-            async with ipv4_async_client(timeout) as client:
-                res = await client.post(
-                    f"{base}/marketfeed/quote",
-                    json={"NSE_FNO": [sec_int]},
-                    headers=headers,
-                )
-            if res.status_code == 429 and _gate is not None:
-                _gate.note_rate_limited()
+            async with paced_dhan_request_async("marketfeed"):
+                async with ipv4_async_client(timeout) as client:
+                    res = await client.post(
+                        f"{base}/marketfeed/quote",
+                        json={"NSE_FNO": [sec_int]},
+                        headers=headers,
+                    )
+            if res.status_code == 429:
+                note_dhan_rate_limited("marketfeed")
+                if _gate is not None:
+                    _gate.note_rate_limited()
                 return {}
             if res.status_code != 200:
                 log.debug("Desk-parity quote HTTP %s for %s", res.status_code, sec_int)

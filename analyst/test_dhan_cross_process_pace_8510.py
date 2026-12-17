@@ -5,52 +5,78 @@ import threading
 import time
 
 from analyst.dhan_cross_process_pace_8510 import (
+    MIN_MARKETFEED_GAP_SEC,
+    MARKETFEED_429_BACKOFF_SEC,
     cache_expirylist,
     load_cached_expirylist,
+    note_dhan_rate_limited,
+    paced_dhan_request,
     reset_pace_state_for_tests,
     wait_charts_intraday_slot,
-    wait_marketfeed_slot,
 )
 
 
-def test_marketfeed_pace_enforces_gap(tmp_path, monkeypatch):
+def test_paced_request_post_response_spacing_with_slow_http(tmp_path, monkeypatch):
     monkeypatch.setenv("DHAN_PACE_DIR", str(tmp_path))
     reset_pace_state_for_tests()
-    wait_marketfeed_slot(0.15)
-    t0 = time.monotonic()
-    wait_marketfeed_slot(0.15)
-    assert time.monotonic() - t0 >= 0.12
-
-
-def test_marketfeed_pace_concurrent_threads_min_gap(tmp_path, monkeypatch):
-    monkeypatch.setenv("DHAN_PACE_DIR", str(tmp_path))
-    reset_pace_state_for_tests()
-    gap = 1.15
+    gap = 1.25
     stamps: list = []
     lock = threading.Lock()
 
-    def worker():
-        wait_marketfeed_slot(gap)
+    def slow_call():
+        with paced_dhan_request("marketfeed", gap):
+            time.sleep(0.35)
         with lock:
             stamps.append(time.monotonic())
 
-    threads = [threading.Thread(target=worker) for _ in range(6)]
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join(timeout=30)
+    t1 = threading.Thread(target=slow_call)
+    t2 = threading.Thread(target=slow_call)
+    t1.start()
+    t2.start()
+    t1.join(timeout=30)
+    t2.join(timeout=30)
     stamps.sort()
-    for i in range(1, len(stamps)):
-        assert stamps[i] - stamps[i - 1] >= gap - 0.05, stamps
+    assert len(stamps) == 2
+    assert stamps[1] - stamps[0] >= gap - 0.08
+
+
+def test_marketfeed_429_backoff_blocks_next_acquire(tmp_path, monkeypatch):
+    monkeypatch.setenv("DHAN_PACE_DIR", str(tmp_path))
+    reset_pace_state_for_tests()
+    note_dhan_rate_limited("marketfeed")
+    t0 = time.monotonic()
+    with paced_dhan_request("marketfeed", 0.05):
+        pass
+    assert time.monotonic() - t0 >= MARKETFEED_429_BACKOFF_SEC - 0.15
 
 
 def test_charts_intraday_pace_separate_bucket(tmp_path, monkeypatch):
     monkeypatch.setenv("DHAN_PACE_DIR", str(tmp_path))
     reset_pace_state_for_tests()
-    wait_marketfeed_slot(0.2)
+    with paced_dhan_request("marketfeed", 0.2):
+        time.sleep(0.02)
     t0 = time.monotonic()
-    wait_charts_intraday_slot(0.2)
+    with paced_dhan_request("charts_intraday", 0.2):
+        pass
     assert time.monotonic() - t0 < 0.15
+
+
+def test_concurrent_threads_respect_in_flight(tmp_path, monkeypatch):
+    monkeypatch.setenv("DHAN_PACE_DIR", str(tmp_path))
+    reset_pace_state_for_tests()
+    gap = 0.4
+    def worker():
+        with paced_dhan_request("marketfeed", gap):
+            time.sleep(0.15)
+
+    threads = [threading.Thread(target=worker) for _ in range(4)]
+    t0 = time.monotonic()
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=30)
+    elapsed = time.monotonic() - t0
+    assert elapsed >= gap * 3 - 0.2
 
 
 def test_expirylist_cached_per_session_day(tmp_path, monkeypatch):
@@ -60,3 +86,7 @@ def test_expirylist_cached_per_session_day(tmp_path, monkeypatch):
     got = load_cached_expirylist("2026-12-17")
     assert got == ["2026-12-18", "2026-12-23"]
     assert load_cached_expirylist("2026-12-16") is None
+
+
+def test_default_marketfeed_gap_constant():
+    assert MIN_MARKETFEED_GAP_SEC >= 1.25

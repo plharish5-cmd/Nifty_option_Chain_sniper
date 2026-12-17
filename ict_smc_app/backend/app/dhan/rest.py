@@ -163,27 +163,33 @@ class DhanREST:
         for attempt in range(retries + 1):
             await b.wait()
             try:
-                try:
-                    from analyst.dhan_cross_process_pace_8510 import (
-                        wait_charts_intraday_slot,
-                        wait_marketfeed_slot,
-                        wait_optionchain_slot,
-                    )
-
-                    if "optionchain" in path:
-                        wait_optionchain_slot()
-                    elif "marketfeed" in path:
-                        wait_marketfeed_slot()
-                    elif "charts/intraday" in path:
-                        wait_charts_intraday_slot()
-                except Exception:
-                    pass
                 h = self.headers()
                 if extra_headers:
                     h.update(extra_headers)
                 self.calls += 1
                 self._count(bucket)
-                r = await self.client.request(method, url, json=body, headers=h)
+                pace_bucket = pace_gap = None
+                if any(x in path for x in ("optionchain", "marketfeed", "charts/intraday")):
+                    try:
+                        from analyst.dhan_cross_process_pace_8510 import bucket_for_dhan_path
+
+                        pace_bucket, pace_gap = bucket_for_dhan_path(path)
+                    except Exception:
+                        pace_bucket = pace_gap = None
+                if pace_bucket:
+                    from analyst.dhan_cross_process_pace_8510 import paced_dhan_request_async
+
+                    async with paced_dhan_request_async(pace_bucket, pace_gap):
+                        r = await self.client.request(method, url, json=body, headers=h)
+                else:
+                    r = await self.client.request(method, url, json=body, headers=h)
+                if r.status_code == 429 and pace_bucket:
+                    try:
+                        from analyst.dhan_cross_process_pace_8510 import note_dhan_rate_limited
+
+                        note_dhan_rate_limited(pace_bucket)
+                    except Exception:
+                        pass
             except (httpx.TransportError, httpx.TimeoutException) as e:
                 self.last_error = f"{path}: network {type(e).__name__}"
                 if attempt == retries:

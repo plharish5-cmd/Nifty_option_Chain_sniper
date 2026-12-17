@@ -123,11 +123,13 @@ def backfill_dhan_intraday(
     }
 
     try:
-        from analyst.dhan_cross_process_pace_8510 import wait_charts_intraday_slot
+        from analyst.dhan_cross_process_pace_8510 import note_dhan_rate_limited, paced_dhan_request
 
-        wait_charts_intraday_slot()
         with httpx.Client(timeout=15.0) as client:
-            resp = client.post(url, json=payload, headers=headers)
+            with paced_dhan_request("charts_intraday"):
+                resp = client.post(url, json=payload, headers=headers)
+            if resp.status_code == 429:
+                note_dhan_rate_limited("charts_intraday")
             if resp.status_code != 200:
                 return {"ok": False, "status_code": resp.status_code, "error": resp.text[:200]}
             data = resp.json()

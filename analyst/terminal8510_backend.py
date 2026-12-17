@@ -1769,14 +1769,18 @@ class DhanBroker:
                     spot = 0.0
                     fut = 0.0
                     try:
-                        from analyst.dhan_cross_process_pace_8510 import wait_marketfeed_slot
+                        from analyst.dhan_cross_process_pace_8510 import paced_dhan_request_async
 
-                        wait_marketfeed_slot()
                         req_payload = {"IDX_I": [13], "NSE_FNO": [int(fut_sec_id)]}
-                        res_ltp = await asyncio.wait_for(
-                            client.post(f"{self.base_url}/marketfeed/ltp", json=req_payload, headers=self._headers()),
-                            timeout=10.0
-                        )
+                        async with paced_dhan_request_async("marketfeed"):
+                            res_ltp = await asyncio.wait_for(
+                                client.post(
+                                    f"{self.base_url}/marketfeed/ltp",
+                                    json=req_payload,
+                                    headers=self._headers(),
+                                ),
+                                timeout=10.0,
+                            )
                         if res_ltp.status_code == 200:
                             data_ltp = res_ltp.json().get("data", {})
                             idx_map = data_ltp.get("IDX_I", {})
@@ -2046,13 +2050,17 @@ class DhanBroker:
         if now < getattr(self, "_backoff_until", 0.0):
             return out
         try:
-            from analyst.dhan_cross_process_pace_8510 import wait_marketfeed_slot
+            from analyst.dhan_cross_process_pace_8510 import note_dhan_rate_limited, paced_dhan_request_async
 
-            wait_marketfeed_slot()
-            async with ipv4_async_client(4.0) as client:
-                res = await client.post(f"{self.base_url}/marketfeed/quote",
-                                        json=segment_ids, headers=self._headers())
+            async with paced_dhan_request_async("marketfeed"):
+                async with ipv4_async_client(4.0) as client:
+                    res = await client.post(
+                        f"{self.base_url}/marketfeed/quote",
+                        json=segment_ids,
+                        headers=self._headers(),
+                    )
             if res.status_code == 429:
+                note_dhan_rate_limited("marketfeed")
                 log.warning("[WARNING] Dhan quote rate limit (429) — no depth this cycle, backing off.")
                 self._backoff_until = now + getattr(self, "_backoff_delay", 3.0)
                 self._backoff_delay = min(getattr(self, "_backoff_delay", 3.0) + 2.0, 15.0)
@@ -2140,15 +2148,15 @@ class DhanBroker:
             return self._ltp_cache
 
         async def _post_marketfeed_ltp() -> Dict[str, float]:
-            from analyst.dhan_cross_process_pace_8510 import wait_marketfeed_slot
+            from analyst.dhan_cross_process_pace_8510 import note_dhan_rate_limited, paced_dhan_request_async
 
-            wait_marketfeed_slot()
-            async with ipv4_async_client(4.0) as client:
-                res = await client.post(
-                    f"{self.base_url}/marketfeed/ltp",
-                    json=segment_ids,
-                    headers=self._headers(),
-                )
+            async with paced_dhan_request_async("marketfeed"):
+                async with ipv4_async_client(4.0) as client:
+                    res = await client.post(
+                        f"{self.base_url}/marketfeed/ltp",
+                        json=segment_ids,
+                        headers=self._headers(),
+                    )
             if res.status_code == 200:
                 d = res.json().get("data", {})
                 for seg, sec_map in d.items():
@@ -2168,6 +2176,7 @@ class DhanBroker:
                     _gate.note_success()
                 return self._ltp_cache
             if res.status_code == 429:
+                note_dhan_rate_limited("marketfeed")
                 log.warning("[WARNING] Dhan API Rate Limit Hit (429) — serving cached prices and backing off.")
                 self._backoff_until = now + self._backoff_delay
                 self._backoff_delay = min(self._backoff_delay + 2.0, 15.0)

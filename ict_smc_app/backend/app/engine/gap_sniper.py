@@ -114,9 +114,8 @@ def fetch_dhan_live_quotes(hub: Optional[Any] = None, oct_sid: int = 48704, nov_
     cid = config.env("DHAN_CLIENT_ID")
     if token and cid:
         try:
-            from analyst.dhan_cross_process_pace_8510 import wait_marketfeed_slot
+            from analyst.dhan_cross_process_pace_8510 import note_dhan_rate_limited, paced_dhan_request
 
-            wait_marketfeed_slot()
             url = "https://api.dhan.co/v2/marketfeed/ltp"
             payload = json.dumps({
                 "IDX_I": [5024, 13],
@@ -131,21 +130,26 @@ def fetch_dhan_live_quotes(hub: Optional[Any] = None, oct_sid: int = 48704, nov_
                     "Content-Type": "application/json",
                 },
             )
-            with urllib.request.urlopen(req, timeout=2.5) as resp:
-                res = json.loads(resp.read().decode("utf-8"))
-                d = res.get("data", {})
-                idx_map = d.get("IDX_I", {})
-                fno_map = d.get("NSE_FNO", {})
-                if "13" in idx_map and isinstance(idx_map["13"], dict) and idx_map["13"].get("last_price"):
-                    _cached_dhan_quotes["13"] = float(idx_map["13"]["last_price"])
-                if "5024" in idx_map and isinstance(idx_map["5024"], dict) and idx_map["5024"].get("last_price"):
-                    px = float(idx_map["5024"]["last_price"])
-                    if px > 10000:
-                        _cached_dhan_quotes["5024"] = px
-                if str(oct_sid) in fno_map and isinstance(fno_map[str(oct_sid)], dict) and fno_map[str(oct_sid)].get("last_price"):
-                    _cached_dhan_quotes[str(oct_sid)] = float(fno_map[str(oct_sid)]["last_price"])
-                if str(nov_sid) in fno_map and isinstance(fno_map[str(nov_sid)], dict) and fno_map[str(nov_sid)].get("last_price"):
-                    _cached_dhan_quotes[str(nov_sid)] = float(fno_map[str(nov_sid)]["last_price"])
+            with paced_dhan_request("marketfeed"):
+                with urllib.request.urlopen(req, timeout=2.5) as resp:
+                    if getattr(resp, "status", 200) == 429:
+                        note_dhan_rate_limited("marketfeed")
+                        raise urllib.error.HTTPError(url, 429, "rate limit", hdrs=None, fp=None)
+                    body = resp.read().decode("utf-8")
+            res = json.loads(body)
+            d = res.get("data", {})
+            idx_map = d.get("IDX_I", {})
+            fno_map = d.get("NSE_FNO", {})
+            if "13" in idx_map and isinstance(idx_map["13"], dict) and idx_map["13"].get("last_price"):
+                _cached_dhan_quotes["13"] = float(idx_map["13"]["last_price"])
+            if "5024" in idx_map and isinstance(idx_map["5024"], dict) and idx_map["5024"].get("last_price"):
+                px = float(idx_map["5024"]["last_price"])
+                if px > 10000:
+                    _cached_dhan_quotes["5024"] = px
+            if str(oct_sid) in fno_map and isinstance(fno_map[str(oct_sid)], dict) and fno_map[str(oct_sid)].get("last_price"):
+                _cached_dhan_quotes[str(oct_sid)] = float(fno_map[str(oct_sid)]["last_price"])
+            if str(nov_sid) in fno_map and isinstance(fno_map[str(nov_sid)], dict) and fno_map[str(nov_sid)].get("last_price"):
+                _cached_dhan_quotes[str(nov_sid)] = float(fno_map[str(nov_sid)]["last_price"])
                 _last_dhan_quote_fetch = now
                 return _cached_dhan_quotes
         except Exception as e:

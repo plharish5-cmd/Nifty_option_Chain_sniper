@@ -110,21 +110,22 @@ async def entry_rest_ltp_lookup(
         # Reservation is held across the await: a second coroutine blocks here
         # and then spaces off THIS send, instead of both firing in one second.
         async with gate.slot():
-            from analyst.dhan_cross_process_pace_8510 import wait_marketfeed_slot
+            from analyst.dhan_cross_process_pace_8510 import note_dhan_rate_limited, paced_dhan_request_async
 
-            wait_marketfeed_slot()
-            async with ipv4_async_client(REST_TIMEOUT_SEC) as client:
-                res = await client.post(
-                    f"{base}/marketfeed/ltp",
-                    json=segment_ids,
-                    headers=headers_fn(),
-                )
+            async with paced_dhan_request_async("marketfeed"):
+                async with ipv4_async_client(REST_TIMEOUT_SEC) as client:
+                    res = await client.post(
+                        f"{base}/marketfeed/ltp",
+                        json=segment_ids,
+                        headers=headers_fn(),
+                    )
             body = {}
             try:
                 body = res.json()
             except Exception:
                 body = {}
             if res.status_code == 429:
+                note_dhan_rate_limited("marketfeed")
                 gate.note_rate_limited()
                 return {}, _error_from_body(body, res.status_code)
             if res.status_code == 401:

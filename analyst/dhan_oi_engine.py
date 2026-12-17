@@ -69,8 +69,14 @@ class DhanOIEngine:
         if self.transport:return self.transport(path,payload)
         headers=self.headers_provider() if self.headers_provider else {'access-token':os.environ.get('DHAN_ACCESS_TOKEN',''),'client-id':os.environ.get('DHAN_CLIENT_ID','')}
         if not headers.get('access-token'):raise ValueError('Dhan credentials unavailable')
+        from analyst.dhan_cross_process_pace_8510 import bucket_for_dhan_path, note_dhan_rate_limited, paced_dhan_request
+
+        bucket, gap = bucket_for_dhan_path(path)
         with httpx.Client(timeout=self.cfg['request_timeout_seconds']) as client:
-            response=client.post(self.base_url+path,json=payload,headers=headers)
+            with paced_dhan_request(bucket, gap):
+                response=client.post(self.base_url+path,json=payload,headers=headers)
+            if response.status_code == 429:
+                note_dhan_rate_limited(bucket)
             if response.status_code == 401:
                 handler=getattr(self,'auth_failure_handler',None)
                 if callable(handler):

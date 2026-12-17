@@ -50,11 +50,13 @@ def fetch_intraday_1m(
     last_err = ""
     for attempt in range(MAX_RETRIES):
         try:
-            from analyst.dhan_cross_process_pace_8510 import wait_charts_intraday_slot
+            from analyst.dhan_cross_process_pace_8510 import note_dhan_rate_limited, paced_dhan_request
 
-            wait_charts_intraday_slot()
             with httpx.Client(timeout=20.0) as client:
-                resp = client.post(url, json=payload, headers=headers)
+                with paced_dhan_request("charts_intraday"):
+                    resp = client.post(url, json=payload, headers=headers)
+                if resp.status_code == 429:
+                    note_dhan_rate_limited("charts_intraday")
             if resp.status_code == 429:
                 last_err = "Dhan rate limit 429"
                 time.sleep(BACKOFF_SEC * (attempt + 1))
@@ -122,11 +124,13 @@ def fetch_intraday_range(
     last_err = ""
     for attempt in range(MAX_RETRIES):
         try:
-            from analyst.dhan_cross_process_pace_8510 import wait_charts_intraday_slot
+            from analyst.dhan_cross_process_pace_8510 import note_dhan_rate_limited, paced_dhan_request
 
-            wait_charts_intraday_slot()
             with httpx.Client(timeout=60.0) as client:
-                resp = client.post(url, json=payload, headers=headers)
+                with paced_dhan_request("charts_intraday"):
+                    resp = client.post(url, json=payload, headers=headers)
+                if resp.status_code == 429:
+                    note_dhan_rate_limited("charts_intraday")
             if resp.status_code == 429:
                 last_err = "Dhan rate limit 429"
                 time.sleep(BACKOFF_SEC * (attempt + 1))

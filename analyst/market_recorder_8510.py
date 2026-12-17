@@ -481,18 +481,19 @@ class MarketRecorder:
             seen={r[0] for r in c.execute('SELECT security_id FROM contract_tick WHERE ts=?',(int(time.time())//60*60,))}
         contracts=[c for c in contracts if str(c.get('security_id','')).isdigit() and str(c['security_id']) not in seen]
         if not contracts:return
-        from analyst.dhan_cross_process_pace_8510 import wait_marketfeed_slot
+        from analyst.dhan_cross_process_pace_8510 import note_dhan_rate_limited, paced_dhan_request
         from analyst.marketfeed_scheduler_8510 import get_gate
 
-        wait_marketfeed_slot()
         gate = get_gate(self.backend.broker)
         gate.note_external_send()
         import httpx
         # Read-only endpoint; independent worker timeout/backoff never touches execution state.
         with httpx.Client(timeout=self.cfg['quote_timeout_seconds']) as client:
-            response=client.post(self.backend.broker.base_url+'/marketfeed/quote',
-                headers=self.backend.broker._headers(),json={'NSE_FNO':[int(c['security_id']) for c in contracts]})
+            with paced_dhan_request("marketfeed"):
+                response=client.post(self.backend.broker.base_url+'/marketfeed/quote',
+                    headers=self.backend.broker._headers(),json={'NSE_FNO':[int(c['security_id']) for c in contracts]})
             if response.status_code==429:
+                note_dhan_rate_limited("marketfeed")
                 self.quote_backoff=time.time()+self.cfg['quote_backoff_seconds'];response.raise_for_status()
             response.raise_for_status();payload=response.json().get('data',{}).get('NSE_FNO',{})
             received=time.time()

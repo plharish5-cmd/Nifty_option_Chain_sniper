@@ -123,9 +123,8 @@ class DhanFeedBridge:
         # Try both IDX_I and fallback segment
         for seg in (self.exchange_segment, self.fallback_segment):
             try:
-                from analyst.dhan_cross_process_pace_8510 import wait_marketfeed_slot
+                from analyst.dhan_cross_process_pace_8510 import note_dhan_rate_limited, paced_dhan_request
 
-                wait_marketfeed_slot()
                 url = f"{config.base_url()}/marketfeed/quote"
                 payload = json.dumps({seg: [int(self.security_id)]}).encode("utf-8")
                 req = urllib.request.Request(
@@ -137,8 +136,13 @@ class DhanFeedBridge:
                         "Content-Type": "application/json",
                     },
                 )
-                with urllib.request.urlopen(req, timeout=2.5) as resp:
-                    if resp.status == 200:
+                with paced_dhan_request("marketfeed"):
+                    with urllib.request.urlopen(req, timeout=2.5) as resp:
+                        if resp.status == 429:
+                            note_dhan_rate_limited("marketfeed")
+                            continue
+                        if resp.status != 200:
+                            continue
                         data = json.loads(resp.read().decode("utf-8"))
                         d = data.get("data", {}).get(seg, {}).get(str(self.security_id), {})
                         if d and d.get("last_price"):
