@@ -28,6 +28,18 @@ SCHEMA = '''CREATE TABLE IF NOT EXISTS strategy_decision_audit (
  context_json TEXT NOT NULL)'''
 
 
+def ensure_strategy_decision_audit(conn: sqlite3.Connection) -> None:
+    conn.execute(SCHEMA)
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS ix_strategy_decision_audit_day_id "
+        "ON strategy_decision_audit(session_day, id)"
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS ix_strategy_decision_audit_lane_day_id "
+        "ON strategy_decision_audit(lane, session_day, id)"
+    )
+
+
 def lane_for(sid):
     sid = str(sid or '').upper()
     if sid.startswith('EMA8_PROTOTYPE'):
@@ -64,13 +76,17 @@ def record(backend, sig, stage, reason, *, lane=None, state=None):
             if key in cfg:
                 settings[key] = cfg[key]
         row = state or {}
-        context = _safe({'selected_settings': settings, 'evaluator_state': row,
+        context = _safe({'evaluator_state': row,
                          'candidate': sig, 'desk_live_armed': bool(getattr(backend, '_real_money_enabled', False)),
                          'desk_execution_mode': getattr(backend, 'execution_mode', None),
                          'orders_routed_paper_default': not bool(getattr(backend, '_real_money_enabled', False)),
                          'kill_switch_active': bool(getattr(backend, 'kill_switch_active', False)),
                          'directional_bias': getattr(backend, 'directional_bias', None),
                          'lane_lock': getattr(getattr(backend, '_ema_lane_lock', None), 'holder', None)})
+        from analyst.audit_settings_compact_8510 import compact_selected_settings, settings_fingerprint
+
+        compact_selected_settings(backend, context, settings, stage=str(stage))
+        settings_fp = settings_fingerprint(settings)
         text = str(reason or 'No reason supplied by evaluator')
         extra = row.get('extra') or {}
         oi = extra.get('oi_filters') or sig.get('reversal_oi_telemetry') or {}
@@ -104,7 +120,9 @@ def record(backend, sig, stage, reason, *, lane=None, state=None):
         # window, while a genuinely different reason (different gate/filter) still
         # writes. The STORED text keeps full detail; only the dedup key is normalized.
         reason_key = re.sub(r'\d+(?:\.\d+)?', '#', text)
-        signature = hashlib.sha256(json.dumps([lane, sig.get('direction'), stage, reason_key, settings], sort_keys=True, default=str).encode()).hexdigest()
+        signature = hashlib.sha256(
+            json.dumps([lane, sig.get('direction'), stage, reason_key, settings_fp], sort_keys=True, default=str).encode()
+        ).hexdigest()
         last = backend.__dict__.setdefault('_decision_audit_seen', {})
         now = time.monotonic()
         if stage in (
@@ -123,12 +141,15 @@ def record(backend, sig, stage, reason, *, lane=None, state=None):
             or row.get('day')
             or at.date().isoformat()
         )
-        with sqlite3.connect(backend.ledger_db, timeout=RULES['db_timeout_seconds']) as c:
-            c.execute(SCHEMA)
+        from analyst.ledger_sqlite_8510 import connect_ledger_audit_failfast
+
+        with connect_ledger_audit_failfast(str(backend.ledger_db)) as c:
+            ensure_strategy_decision_audit(c)
             c.execute('INSERT INTO strategy_decision_audit(recorded_at,session_day,lane,strategy_id,side,stage,reason,context_json) VALUES(?,?,?,?,?,?,?,?)',
                       (at.isoformat(), session_day, lane, str(sig.get('strategy_id') or ''),
                        str(sig.get('direction') or row.get('direction') or ''), stage, text,
                        json.dumps(context, default=str, allow_nan=False)))
+            c.commit()
         last[signature] = now
         # Mirror to the user-facing Signal audit log ONLY the meaningful, mostly-terminal
         # events — a gate that blocked an actual touch, and real order outcomes. WAITING
@@ -191,7 +212,10 @@ def read_with_status(db, day=None, lane=None, limit=None):
                 'SELECT * FROM strategy_decision_audit WHERE ' + where + ' ORDER BY id DESC LIMIT ?',
                 (*args, limit),
             ).fetchall()
+        from analyst.audit_settings_compact_8510 import expand_settings_in_audit_rows
+
         out = [dict(r) | {'context': json.loads(r['context_json'])} for r in rows]
+        out = expand_settings_in_audit_rows(out)
         return out, None
     except sqlite3.Error as exc:
         log.warning('strategy_decision_audit read failed: %s', exc)

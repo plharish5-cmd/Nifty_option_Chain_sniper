@@ -104,10 +104,19 @@ def record_trade_decision(
     try:
         at = datetime.now(IST)
         day = str(session_day or at.date().isoformat())
-        payload = context or {}
-        from analyst.ledger_sqlite_8510 import connect_ledger
+        from analyst.audit_settings_compact_8510 import compact_selected_settings
+        from analyst.ledger_sqlite_8510 import begin_immediate_write, connect_ledger
 
+        payload = dict(context or {})
+        if isinstance(payload.get("selected_settings"), dict):
+            compact_selected_settings(
+                backend,
+                payload,
+                payload["selected_settings"],
+                stage=str(event_type),
+            )
         with connect_ledger(str(backend.ledger_db), timeout_sec=2.0, busy_timeout_ms=2000) as conn:
+            begin_immediate_write(conn)
             ensure_trade_decision_audit(conn)
             conn.execute(
                 """

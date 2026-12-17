@@ -3199,7 +3199,11 @@ class QuantTerminalBackend:
             from analyst.ledger_sqlite_8510 import connect_ledger
 
             with connect_ledger(str(self.ledger_db), timeout_sec=10.0) as conn:
+                from analyst.decision_audit_8510 import ensure_strategy_decision_audit
+                from analyst.ledger_sqlite_8510 import begin_immediate_write
+
                 cur = conn.cursor()
+                begin_immediate_write(conn)
                 cur.execute("""
                 CREATE TABLE IF NOT EXISTS orders (
                     order_id TEXT PRIMARY KEY,
@@ -3333,6 +3337,7 @@ class QuantTerminalBackend:
                     from analyst.trade_decision_audit_8510 import ensure_trade_decision_audit
 
                     ensure_trade_decision_audit(conn)
+                    ensure_strategy_decision_audit(conn)
                 except Exception:
                     log.exception("Could not ensure trade_decision_audit table")
                 try:
@@ -9082,10 +9087,13 @@ class QuantTerminalBackend:
             self._flagship_trail_bar_ts = {}
         if not hasattr(self, "_reversal_trail_bar_ts"):
             self._reversal_trail_bar_ts = {}
-        with sqlite3.connect(self.ledger_db) as conn:
+        from analyst.ledger_sqlite_8510 import begin_immediate_write, connect_ledger
+
+        with connect_ledger(str(self.ledger_db), timeout_sec=5.0) as conn:
             conn.row_factory = sqlite3.Row
             cur = conn.cursor()
             rows = cur.execute("SELECT * FROM positions WHERE status IN ('OPEN', 'EXIT_PENDING', 'EXIT_FAILED') ORDER BY entry_time DESC").fetchall()
+            begin_immediate_write(conn)
             now_dt = datetime.now(IST)
             resume: List[Tuple[Dict[str, Any], str, Optional[float]]] = []
             resume_partial: List[Tuple[Dict[str, Any], str, Optional[float], int]] = []
@@ -11520,8 +11528,11 @@ class QuantTerminalBackend:
                 pos_id = f"POS_{int(time.time()*1000)}"
                 ledger_position_id = pos_id
                 entry_lots = max(1, int(qty) // int(lot))
-                with sqlite3.connect(self.ledger_db) as conn:
+                from analyst.ledger_sqlite_8510 import begin_immediate_write, connect_ledger
+
+                with connect_ledger(str(self.ledger_db), timeout_sec=5.0) as conn:
                     cur = conn.cursor()
+                    begin_immediate_write(conn)
                     cur.execute("""
                     INSERT INTO positions (
                         position_id, symbol, security_id, side, lots, qty, entry_price, entry_time,

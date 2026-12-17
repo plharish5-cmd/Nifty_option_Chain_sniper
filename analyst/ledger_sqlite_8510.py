@@ -2,8 +2,11 @@
 from __future__ import annotations
 
 import sqlite3
+from contextlib import contextmanager
+from typing import Iterator
 
 DEFAULT_BUSY_TIMEOUT_MS = 5000
+AUDIT_FAILFAST_BUSY_TIMEOUT_MS = 20
 
 
 def apply_ledger_pragmas(
@@ -33,4 +36,27 @@ def connect_ledger(
     else:
         conn = sqlite3.connect(db_path, timeout=float(timeout_sec))
     apply_ledger_pragmas(conn, busy_timeout_ms=busy_timeout_ms)
+    return conn
+
+
+def begin_immediate_write(conn: sqlite3.Connection) -> None:
+    """Reserve the write lock up front for multi-statement ledger mutations."""
+    conn.execute("BEGIN IMMEDIATE")
+
+
+@contextmanager
+def ledger_immediate_transaction(conn: sqlite3.Connection) -> Iterator[sqlite3.Connection]:
+    begin_immediate_write(conn)
+    try:
+        yield conn
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+
+
+def connect_ledger_audit_failfast(db_path: str) -> sqlite3.Connection:
+    """Fail-open audit append: short busy wait only (scanner loop must not stall)."""
+    conn = sqlite3.connect(db_path, timeout=0.02)
+    conn.execute(f"PRAGMA busy_timeout={AUDIT_FAILFAST_BUSY_TIMEOUT_MS}")
     return conn
