@@ -135,6 +135,16 @@ def record(backend, sig, stage, reason, *, lane=None, state=None):
             'EVALUATING',
         ) and now - last.get(signature, -1e20) < RULES['repeat_state_seconds']:
             return False
+        if (
+            stage == 'ORDER_REJECTED'
+            and 'market closed' in text.lower()
+            and (lane == 'flagship' or str(sig.get('strategy_id') or '').upper().startswith('FLAGSHIP'))
+        ):
+            premkt_sig = f"premarket_flagship_reject|{lane}"
+            until = last.get(premkt_sig, -1e20)
+            if now - until < float(RULES.get('repeat_state_seconds', 60)):
+                return False
+            last[premkt_sig] = now
         at = datetime.now(IST)
         session_day = str(
             (state or {}).get('session_day')

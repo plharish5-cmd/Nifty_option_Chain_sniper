@@ -165,17 +165,19 @@ def execmany(sql: str, rows: Iterable[tuple]) -> None:
         batch = list(rows)
         if not batch:
             return
+        started = False
         try:
-            if c.in_transaction:
-                c.executemany(sql, batch)
-            else:
-                c.execute("BEGIN")
-                c.executemany(sql, batch)
+            if not c.in_transaction:
+                c.execute("BEGIN IMMEDIATE")
+                started = True
+            c.executemany(sql, batch)
+            if started:
                 c.execute("COMMIT")
         except Exception:
-            if c.in_transaction:
+            if started:
                 try:
-                    c.execute("ROLLBACK")
+                    if c.in_transaction:
+                        c.execute("ROLLBACK")
                 except sqlite3.OperationalError:
                     pass
             raise

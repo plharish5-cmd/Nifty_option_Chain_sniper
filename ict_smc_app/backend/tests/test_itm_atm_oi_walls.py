@@ -232,8 +232,9 @@ def test_itm_atm_signals_logging():
     assert res["is_hollow_rally"] is True
 
     # Check signal exists in itm_atm_signals table
-    with db.conn() as c:
-        row = c.execute("SELECT signal_type, spot, reason FROM itm_atm_signals WHERE signal_type = 'HOLLOW_RALLY' ORDER BY id DESC LIMIT 1").fetchone()
-        assert row is not None
-        assert row[0] == "HOLLOW_RALLY"
-        assert row[1] == 23340.0
+    rows = db.query(
+        "SELECT signal_type, spot, reason FROM itm_atm_signals WHERE signal_type = 'HOLLOW_RALLY' ORDER BY id DESC LIMIT 1"
+    )
+    assert rows
+    assert rows[0]["signal_type"] == "HOLLOW_RALLY"
+    assert float(rows[0]["spot"]) == 23340.0

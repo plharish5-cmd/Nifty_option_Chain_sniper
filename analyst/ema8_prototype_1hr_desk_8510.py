@@ -106,7 +106,27 @@ def save_state(engine: Any) -> None:
     try:
         st = _state(engine)
         arm = st.get("arm") or {}
-        with sqlite3.connect(engine.ledger_db) as conn:
+        from analyst.ledger_state_write_8510 import persist_ledger_write
+
+        sl_blocked_side = st.get("sl_blocked_side")
+        updated = datetime.now(IST).isoformat()
+        row = (
+            arm.get("direction"),
+            arm.get("cross_bar_open_ts"),
+            arm.get("cross_e8"),
+            st.get("consumed_cross_ts"),
+            st.get("last_flip"),
+            1 if arm.get("away_seen") else 0,
+            st.get("last_traded_direction"),
+            sl_blocked_side,
+            st.get("day"),
+            st.get("last_touch_ts"),
+            st.get("last_exit_reason"),
+            (st.get("open") or {}).get("position_id"),
+            updated,
+        )
+
+        def _write(conn: sqlite3.Connection) -> None:
             conn.execute(
                 f"""
                 INSERT OR REPLACE INTO {STATE_TABLE} (
@@ -115,27 +135,14 @@ def save_state(engine: Any) -> None:
                     session_day, last_touch_ts, last_exit_reason, open_position_id, updated_at
                 ) VALUES (1,?,?,?,?,?,?,?,?,?,?,?,?,?)
                 """,
-                (
-                    arm.get("direction"),
-                    arm.get("cross_bar_open_ts"),
-                    arm.get("cross_e8"),
-                    st.get("consumed_cross_ts"),
-                    st.get("last_flip"),
-                    1 if arm.get("away_seen") else 0,
-                    st.get("last_traded_direction"),
-                    st.get("sl_blocked_side"),
-                    st.get("day"),
-                    st.get("last_touch_ts"),
-                    st.get("last_exit_reason"),
-                    (st.get("open") or {}).get("position_id"),
-                    datetime.now(IST).isoformat(),
-                ),
+                row,
             )
             conn.execute(
                 f"UPDATE {STATE_TABLE} SET sl_blocked_side=? WHERE id=1",
-                (st.get("sl_blocked_side"),),
+                (sl_blocked_side,),
             )
-            conn.commit()
+
+        persist_ledger_write(engine.ledger_db, _write)
     except Exception as exc:
         log.warning("Could not persist %s: %s", STATE_TABLE, exc)
 

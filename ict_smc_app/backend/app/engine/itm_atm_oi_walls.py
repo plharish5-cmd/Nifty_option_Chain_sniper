@@ -173,18 +173,16 @@ def _log_itm_atm_signal(
         d = _dt.datetime.fromtimestamp(ts, tz=_dt.timezone(_dt.timedelta(hours=5, minutes=30))).strftime("%Y-%m-%d")
         levels_str = json.dumps(levels)
         payload_str = json.dumps(payload)
-        with db.conn() as c:
-            # Throttle duplicate identical signals within 60s
-            row = c.execute(
-                "SELECT id FROM itm_atm_signals WHERE signal_type = ? AND d = ? AND ts >= ? LIMIT 1",
-                (signal_type, d, ts - 60),
-            ).fetchone()
-            if not row:
-                c.execute(
-                    """INSERT INTO itm_atm_signals (ts, d, spot, signal_type, levels, reason, payload)
-                       VALUES (?, ?, ?, ?, ?, ?, ?)""",
-                    (ts, d, spot, signal_type, levels_str, reason, payload_str),
-                )
+        row = db.query(
+            "SELECT id FROM itm_atm_signals WHERE signal_type = ? AND d = ? AND ts >= ? LIMIT 1",
+            (signal_type, d, ts - 60),
+        )
+        if not row:
+            db.execute(
+                """INSERT INTO itm_atm_signals (ts, d, spot, signal_type, levels, reason, payload)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                (ts, d, spot, signal_type, levels_str, reason, payload_str),
+            )
     except Exception as exc:
         log.warning("Could not log itm_atm signal: %s", exc)
 

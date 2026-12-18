@@ -3652,7 +3652,10 @@ class QuantTerminalBackend:
             open_pos = self._ema8_prototype_state.get("open") or {}
             open_pid = open_pos.get("position_id")
             now_str = datetime.now(IST).isoformat()
-            with sqlite3.connect(self.ledger_db) as conn:
+            sl_blocked = self._ema8_prototype_state.get("sl_blocked_side")
+            from analyst.ledger_state_write_8510 import persist_ledger_write
+
+            def _write(conn: sqlite3.Connection) -> None:
                 conn.execute(
                     """
                     INSERT OR REPLACE INTO ema8_prototype_state (
@@ -3679,11 +3682,12 @@ class QuantTerminalBackend:
                 try:
                     conn.execute(
                         "UPDATE ema8_prototype_state SET sl_blocked_side=? WHERE id=1",
-                        (self._ema8_prototype_state.get("sl_blocked_side"),),
+                        (sl_blocked,),
                     )
                 except sqlite3.OperationalError:
-                    pass  # table created before the column existed and not yet migrated
-                conn.commit()
+                    pass
+
+            persist_ledger_write(self.ledger_db, _write)
         except Exception as exc:
             log.warning("Could not persist ema8_prototype_state: %s", exc)
 
@@ -3720,15 +3724,19 @@ class QuantTerminalBackend:
                 return
             session_day = str(self._mj_sir_state.get("day") or datetime.now(IST).strftime("%Y-%m-%d"))
             now_str = datetime.now(IST).isoformat()
-            with sqlite3.connect(self.ledger_db) as conn:
+            blob = _json.dumps(payload, separators=(",", ":"))
+            from analyst.ledger_state_write_8510 import persist_ledger_write
+
+            def _write(conn: sqlite3.Connection) -> None:
                 conn.execute(
                     """
                     INSERT OR REPLACE INTO crossover_mj_sir_state (id, session_day, payload, updated_at)
                     VALUES (1, ?, ?, ?)
                     """,
-                    (session_day, _json.dumps(payload, separators=(",", ":")), now_str),
+                    (session_day, blob, now_str),
                 )
-                conn.commit()
+
+            persist_ledger_write(self.ledger_db, _write)
         except Exception as exc:
             log.warning("Could not persist crossover_mj_sir_state: %s", exc)
 
@@ -7763,7 +7771,25 @@ class QuantTerminalBackend:
                     ),
                 }
                 sig_row.update(self._gate_meta_for_signal("flagship"))
-                signals.append(sig_row)
+                from analyst.h1_8ema_homework_8510 import (
+                    attach_h1_bar_metadata,
+                    homework_trigger_key,
+                    is_homework_trigger_consumed,
+                )
+
+                attach_h1_bar_metadata(
+                    sig_row,
+                    asof_15m_open_ts=asof_15m_open_ts,
+                    bar_ci=bar_ci,
+                    b15=b15,
+                    b60=b60,
+                )
+                hkey = homework_trigger_key(sig_row)
+                if is_homework_trigger_consumed(self.ledger_db, hkey):
+                    fired = False
+                    self.strategy_status["h1_8ema_homework"]["state"] = "SCANNING"
+                else:
+                    signals.append(sig_row)
             elif h1_resist_touch and (pa_short or reject_short) and is_bearish_stack and close_15 <= (e8_val + tol):
                 self.strategy_status["h1_8ema_homework"]["state"] = "TRIGGERED"
                 fired = True
@@ -7782,7 +7808,25 @@ class QuantTerminalBackend:
                     ),
                 }
                 sig_row.update(self._gate_meta_for_signal("flagship"))
-                signals.append(sig_row)
+                from analyst.h1_8ema_homework_8510 import (
+                    attach_h1_bar_metadata,
+                    homework_trigger_key,
+                    is_homework_trigger_consumed,
+                )
+
+                attach_h1_bar_metadata(
+                    sig_row,
+                    asof_15m_open_ts=asof_15m_open_ts,
+                    bar_ci=bar_ci,
+                    b15=b15,
+                    b60=b60,
+                )
+                hkey = homework_trigger_key(sig_row)
+                if is_homework_trigger_consumed(self.ledger_db, hkey):
+                    fired = False
+                    self.strategy_status["h1_8ema_homework"]["state"] = "SCANNING"
+                else:
+                    signals.append(sig_row)
             if not fired:
                 if self.strategy_status["h1_8ema_homework"]["armed"]:
                     self.strategy_status["h1_8ema_homework"]["state"] = "ARMED"
@@ -8266,12 +8310,22 @@ class QuantTerminalBackend:
             # 15-minute close. An order step that skips would lose the candle's signal, so
             # it is kept and offered again for a short while (default 60 s).
             if "FLAGSHIP" in sid or sid.startswith("H1_8EMA"):
+                if sid.startswith("H1_8EMA"):
+                    from analyst.h1_8ema_homework_8510 import (
+                        homework_trigger_key,
+                        is_homework_trigger_consumed,
+                        retry_queue_key,
+                    )
+
+                    if is_homework_trigger_consumed(self.ledger_db, homework_trigger_key(sig)):
+                        return
                 keep = float(self.scanner_cfg.get("closed_candle_retry_seconds", 60.0) or 0.0)
                 first = float(sig.get("_first_seen_ts") or time.time())
                 if keep > 0 and (time.time() - first) < keep:
                     again = dict(sig)
                     again["_first_seen_ts"] = first
-                    self.__dict__.setdefault("_closed_candle_retry", {})[sid] = again
+                    rkey = retry_queue_key(again)
+                    self.__dict__.setdefault("_closed_candle_retry", {})[rkey] = again
         except Exception as exc:
             log.debug("release of unfilled setup skipped (%s)", type(exc).__name__)
 
@@ -8308,6 +8362,7 @@ class QuantTerminalBackend:
             placed = False
             order_attempted = False
             lane_reserved: Optional[str] = None
+            homework_lease_id = None
             try:
                 d = str(sig.get("direction", "")).upper()
                 opt = str(sig.get("opt_side", "")).upper()
@@ -8603,7 +8658,14 @@ class QuantTerminalBackend:
                 except Exception as e:
                     log.error("Ledger duplicate-scope check error: %s", e)
 
-                spot_entry = float(sig.get("index_price") or self.cached_telemetry.get("spot", {}).get("price") or 0.0)
+                if sid_u.startswith("H1_8EMA"):
+                    from analyst.h1_8ema_homework_8510 import homework_entry_spot
+
+                    spot_entry = homework_entry_spot(self, sig)
+                else:
+                    spot_entry = float(
+                        sig.get("index_price") or self.cached_telemetry.get("spot", {}).get("price") or 0.0
+                    )
                 is_long = str(sig.get("direction", "LONG")).upper() == "LONG"
                 sl_pts_sig = float(sig.get("sl_pts", 40.0))
                 tgt_pts_sig = float(sig.get("target_pts", 40.0))
@@ -8692,6 +8754,28 @@ class QuantTerminalBackend:
                 except Exception as exc:
                     log.warning("Late-entry cutoff check failed (%s)", exc)
 
+                try:
+                    from analyst.homework_open_gate_8510 import (
+                        is_homework_strategy,
+                        release_homework_entry_lease,
+                        try_acquire_homework_entry_slot,
+                    )
+                    from analyst.h1_8ema_homework_8510 import homework_trigger_key
+
+                    if is_homework_strategy(strat_id, sig):
+                        sig["homework_signal_key"] = homework_trigger_key(sig)
+                        ok_slot, slot = try_acquire_homework_entry_slot(
+                            self.ledger_db, strat_id, sig, signal_key=sig["homework_signal_key"]
+                        )
+                        if not ok_slot:
+                            self._record_ema_entry_decision(sig, "BLOCKED", str(slot))
+                            log.info("[HOMEWORK GATE] %s (%s) — %s", sig.get("setup_name"), strat_id, slot)
+                            self.mark_signal_outcome(signal_uid, False, skip_reason=str(slot)[:200])
+                            continue
+                        homework_lease_id = slot
+                except Exception as exc:
+                    log.warning("Homework entry slot acquire skipped (%s)", type(exc).__name__)
+
                 order_attempted = True
                 res = await self.execute_order_with_chaser(
                     contract=target_contract,
@@ -8720,6 +8804,17 @@ class QuantTerminalBackend:
                     placed = True
                     self.strategy_cooldowns[strat_id] = now_ts
                     lane_reserved = None
+                    if sid_u.startswith("H1_8EMA"):
+                        from analyst.h1_8ema_homework_8510 import (
+                            homework_trigger_key,
+                            mark_homework_trigger_consumed,
+                        )
+
+                        mark_homework_trigger_consumed(
+                            self.ledger_db,
+                            homework_trigger_key(sig),
+                            strategy_id=strat_id,
+                        )
                 self.mark_signal_outcome(
                     signal_uid,
                     executed=bool(res.get("ok")),
@@ -8746,6 +8841,13 @@ class QuantTerminalBackend:
                     # risk immediately submitting a second live order.
                     raise
             finally:
+                if homework_lease_id:
+                    try:
+                        from analyst.homework_open_gate_8510 import release_homework_entry_lease
+
+                        release_homework_entry_lease(self.ledger_db, homework_lease_id)
+                    except Exception:
+                        pass
                 if not placed and lane_reserved:
                     try:
                         from analyst.ema_lane_entry_gate_8510 import release_lane_reservation
@@ -8847,10 +8949,21 @@ class QuantTerminalBackend:
                         # closed-candle signals whose order step skipped a moment ago
                         pending = self.__dict__.get("_closed_candle_retry") or {}
                         if pending:
-                            have = {str(x.get("strategy_id")) for x in signals}
+                            from analyst.h1_8ema_homework_8510 import (
+                                homework_trigger_key,
+                                is_homework_trigger_consumed,
+                                retry_queue_key,
+                            )
+
+                            have = {retry_queue_key(x) for x in signals}
                             for sid_r in list(pending):
                                 sig_r = pending.pop(sid_r)
-                                if sid_r not in have:
+                                if str(sig_r.get("strategy_id") or "").upper().startswith("H1_8EMA") and is_homework_trigger_consumed(
+                                    self.ledger_db, homework_trigger_key(sig_r)
+                                ):
+                                    continue
+                                rkey = retry_queue_key(sig_r)
+                                if rkey not in have:
                                     signals.append(sig_r)
 
                         if signals:

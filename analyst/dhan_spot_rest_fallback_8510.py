@@ -143,8 +143,11 @@ async def entry_rest_ltp_lookup(
             gate.store_prices(prices)
             return dict(prices), None
     except Exception as exc:
-        log.warning("Entry REST LTP fallback failed: %s", exc)
-        return {}, "timeout" if "timeout" in str(exc).lower() else str(exc)
+        err_txt = str(exc).strip() or repr(exc)
+        log.warning("Entry REST LTP fallback failed: %s", err_txt)
+        if "timeout" in err_txt.lower():
+            return {}, "timeout"
+        return {}, err_txt or type(exc).__name__
 
 
 def trusted_cached_nifty_spot(
