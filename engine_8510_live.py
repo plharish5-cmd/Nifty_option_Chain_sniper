@@ -1176,7 +1176,10 @@ async def api_ema8_proto_filters_post(req: Request):
     except Exception:
         data = {}
     try:
-        return JSONResponse(content=backend.update_ema8_prototype_filter_config(data))
+        out = backend.update_ema8_prototype_filter_config(data)
+        if isinstance(out, dict) and out.get("ok") is False:
+            return JSONResponse(status_code=400, content=out)
+        return JSONResponse(content=out)
     except Exception as exc:
         log.exception("[EMA8_PROTOTYPE] filter update failed: %s", exc)
         return JSONResponse(status_code=500, content={"ok": False, "error": str(exc)})

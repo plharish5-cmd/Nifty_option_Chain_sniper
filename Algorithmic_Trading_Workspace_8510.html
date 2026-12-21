@@ -2545,6 +2545,16 @@ input[type=checkbox],input[type=radio] { min-width:14px; min-height:14px; }
                                 <label><input type="radio" name="protoTrailMode" id="protoTrailFixed" value="fixed_40"> Fixed 40 pts</label>
                                 <label><input type="radio" name="protoTrailMode" id="protoTrailEma" value="ema_candle_trail" checked> 8 EMA / Candle trail</label>
                             </div>
+                            <div class="filter-group">
+                                <span class="filter-group-title">Opposite 8-EMA exit</span>
+                                <label><input type="radio" name="protoOppExit" id="protoOppExitOn" value="on" checked> ON (exit on opposite close — default)</label>
+                                <label><input type="radio" name="protoOppExit" id="protoOppExitOff" value="off"> OFF (hold for fixed SL / target)</label>
+                            </div>
+                            <div class="filter-group">
+                                <span class="filter-group-title">Spot SL preset</span>
+                                <label><input type="radio" name="protoSlPts" id="protoSl20" value="20"> 20 pts</label>
+                                <label><input type="radio" name="protoSlPts" id="protoSl40" value="40" checked> 40 pts</label>
+                            </div>
                             <div class="filter-group" style="margin-top:6px;">
                                 <span class="filter-group-title">Risk / regime</span>
                                 <label><input type="checkbox" id="protoCutoffOn"> 14:30 Cutoff (OFF)</label>
@@ -7101,6 +7111,22 @@ input[type=checkbox],input[type=radio] { min-width:14px; min-height:14px; }
                 if (fx) fx.checked = tm === "fixed_40" || tm === "fixed";
                 if (em) em.checked = !fx?.checked;
             }
+            if ("exit_on_opposite_8ema_close" in cfg) {
+                const on = document.getElementById("protoOppExitOn");
+                const off = document.getElementById("protoOppExitOff");
+                const hold = cfg.exit_on_opposite_8ema_close === false;
+                if (on) on.checked = !hold;
+                if (off) off.checked = hold;
+            }
+            if ("sl_pts" in cfg) {
+                const s20 = document.getElementById("protoSl20");
+                const s40 = document.getElementById("protoSl40");
+                const sl = Number(cfg.sl_pts);
+                if (s20 && s40) {
+                    s20.checked = sl <= 20.5;
+                    s40.checked = sl > 20.5;
+                }
+            }
             if ("live_trade_enabled" in cfg) {
                 const plt = document.getElementById("protoLiveTrade");
                 if (plt && !plt.dataset.userTouched) plt.checked = !!cfg.live_trade_enabled;
@@ -7437,6 +7463,8 @@ input[type=checkbox],input[type=radio] { min-width:14px; min-height:14px; }
                     reentry_after_stop_loss: document.getElementById('protoReSlOn')?.checked === true,
                     arm_mode: document.getElementById('protoArmAny')?.checked === true ? 'any_close' : 'cross_only',
                     trailing_mode: document.getElementById('protoTrailFixed')?.checked ? 'fixed_40' : 'ema_candle_trail',
+                    exit_on_opposite_8ema_close: document.getElementById('protoOppExitOff')?.checked !== true,
+                    sl_pts: parseFloat(document.getElementById('protoSl20')?.checked ? '20' : '40'),
                     cutoff_enabled: document.getElementById('protoCutoffOn')?.checked === true,
                     cutoff_hhmm: document.getElementById('protoCutoffOn')?.checked ? '14:30' : '',
                     chop_box_cooldown_enabled: document.getElementById('protoChopBoxOn')?.checked === true,
@@ -7459,7 +7487,7 @@ input[type=checkbox],input[type=radio] { min-width:14px; min-height:14px; }
                 saveEma8PrototypeFilters(payload).catch(() => {});
             };
             const protoOiIds = new Set(['protoOiModeLog', 'protoOiModeBlock', 'protoOiRule', 'protoOiNeutralBlock']);
-            ['protoEnabledOn', 'protoEnabledOff', 'protoExecLive', 'protoExecPaper', 'protoLiveTrade', 'protoRibbonOff', 'protoRibbonOn', 'protoEmaSepOff', 'protoEmaSepOn', 'protoStOff', 'protoStOn', 'protoAwayOff', 'protoAwayOn', 'protoSlowOff', 'protoSlowOn', 'protoReProfitOn', 'protoReProfitOff', 'protoReSlOff', 'protoReSlOn', 'protoArmCross', 'protoArmAny', 'protoTrailFixed', 'protoTrailEma', 'protoCutoffOn', 'protoChopBoxOn', 'protoHtf1hGateOn', 'protoRibbonSep4On', 'protoBeLockPts', 'protoOiModeLog', 'protoOiModeBlock', 'protoOiRule', 'protoOiNeutralBlock'].forEach(id => {
+            ['protoEnabledOn', 'protoEnabledOff', 'protoExecLive', 'protoExecPaper', 'protoLiveTrade', 'protoRibbonOff', 'protoRibbonOn', 'protoEmaSepOff', 'protoEmaSepOn', 'protoStOff', 'protoStOn', 'protoAwayOff', 'protoAwayOn', 'protoSlowOff', 'protoSlowOn', 'protoReProfitOn', 'protoReProfitOff', 'protoReSlOff', 'protoReSlOn', 'protoArmCross', 'protoArmAny', 'protoTrailFixed', 'protoTrailEma', 'protoOppExitOn', 'protoOppExitOff', 'protoSl20', 'protoSl40', 'protoCutoffOn', 'protoChopBoxOn', 'protoHtf1hGateOn', 'protoRibbonSep4On', 'protoBeLockPts', 'protoOiModeLog', 'protoOiModeBlock', 'protoOiRule', 'protoOiNeutralBlock'].forEach(id => {
                 const el = document.getElementById(id);
                 if (el) el.addEventListener('change', () => {
                     if (id === 'protoLiveTrade') el.dataset.userTouched = '1';

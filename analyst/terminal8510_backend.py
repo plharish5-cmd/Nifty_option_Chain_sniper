@@ -6731,10 +6731,18 @@ class QuantTerminalBackend:
         return None, why
 
     def _handle_ema8_prototype_actions(self, actions: List[Dict[str, Any]]) -> None:
+        from analyst.ema8_prototype_opposite_exit_policy_8510 import (
+            prototype_lane_cfg,
+            should_suppress_opposite_square_off,
+        )
+
+        lane_cfg = prototype_lane_cfg(self.scanner_cfg)
         for act in actions or []:
             atype = str(act.get("type")).upper()
             if atype == "SQUARE_OFF":
                 reason = str(act.get("reason") or "OPPOSITE_8EMA_CLOSE")
+                if should_suppress_opposite_square_off(reason, lane_cfg):
+                    continue
                 try:
                     loop = asyncio.get_running_loop()
                     loop.create_task(self._square_off_open_ema8_prototype_positions(reason))
@@ -7007,10 +7015,11 @@ class QuantTerminalBackend:
         return self.get_reversal_revamp_config()
 
     def get_ema8_prototype_filter_config(self) -> Dict[str, Any]:
-        from analyst.ema8_prototype_8510 import load_ema8_prototype_cfg, normalize_arm_mode
+        from analyst.ema8_prototype_8510 import normalize_arm_mode
         from analyst.ema8_prototype_cfg_overlay_8510 import read_risk_overlay, read_structural_overlay
+        from analyst.ema8_prototype_opposite_exit_policy_8510 import prototype_lane_cfg
 
-        c = load_ema8_prototype_cfg(self.scanner_cfg)
+        c = prototype_lane_cfg(self.scanner_cfg)
         risk = read_risk_overlay(self.scanner_cfg)
         structural = read_structural_overlay(self.scanner_cfg)
         from analyst.real_daily_stop_8510 import real_stop_telemetry
@@ -7051,6 +7060,9 @@ class QuantTerminalBackend:
             ),
             "min_ribbon_sep_pts": float(structural.get("min_ribbon_sep_pts") or 4.0),
             "oi_filters": dict(c.get("oi_filters") or {}),
+            "exit_on_opposite_8ema_close": bool(c.get("exit_on_opposite_8ema_close", True)),
+            "sl_pts": float(c.get("sl_pts") or 40.0),
+            "target_pts": float(c.get("target_pts") or 40.0),
         }
         out.update(real_stop_telemetry(self, "ema8_prototype"))
         return out
@@ -7088,13 +7100,36 @@ class QuantTerminalBackend:
             "htf_1h_trend_gate_enabled",
             "min_ribbon_sep_pts",
             "oi_filters",
+            "exit_on_opposite_8ema_close",
+            "sl_pts",
+            "target_pts",
         }
         block = self.scanner_cfg.setdefault("ema8_prototype", {})
         if not isinstance(block, dict):
             block = {}
             self.scanner_cfg["ema8_prototype"] = block
+        from analyst.ema8_prototype_opposite_exit_policy_8510 import (
+            normalize_exit_on_opposite_for_save,
+            normalize_sl_pts_for_save,
+        )
+
         for k, v in (updates or {}).items():
             if k not in allowed:
+                continue
+            if k == "exit_on_opposite_8ema_close":
+                block[k] = normalize_exit_on_opposite_for_save(v)
+                continue
+            if k == "sl_pts":
+                try:
+                    block[k] = normalize_sl_pts_for_save(v)
+                except ValueError as exc:
+                    return {"ok": False, "error": str(exc)}
+                continue
+            if k == "target_pts":
+                try:
+                    block[k] = float(v)
+                except (TypeError, ValueError):
+                    return {"ok": False, "error": "target_pts must be a number"}
                 continue
             if k in (
                 "ribbon_filter_enabled",
@@ -7394,9 +7429,14 @@ class QuantTerminalBackend:
             self._save_mj_sir_runtime_state()
 
         # ── 8 EMA Prototype (paper-only lane — does not alter Stage 2 or FLAGSHIP) ──
-        from analyst.ema8_prototype_8510 import evaluate_ema8_prototype, load_ema8_prototype_cfg
+        from analyst.ema8_prototype_8510 import evaluate_ema8_prototype
+        from analyst.ema8_prototype_opposite_exit_policy_8510 import (
+            apply_hold_fixed_sl_after_evaluate,
+            prototype_lane_cfg,
+            snapshot_prototype_eval_state,
+        )
 
-        proto_cfg = load_ema8_prototype_cfg(self.scanner_cfg)
+        proto_cfg = prototype_lane_cfg(self.scanner_cfg)
         if getattr(self, "_historical_eval", False):
             # Backtest / replay pass over old candles: the live prototype
             # state, its open position, its log and its card are not touched.
@@ -7415,6 +7455,7 @@ class QuantTerminalBackend:
 
             oi3_feat = load_oi_3m_feature_cfg(self.scanner_cfg)
             oi3_read = self._compute_oi_3m_read() if oi3_feat.get("enabled") else None
+            _proto_eval_snap = snapshot_prototype_eval_state(self._ema8_prototype_state)
             proto_sigs, proto_st = evaluate_ema8_prototype(
                 b15,
                 bar_ci=bar_ci,
@@ -7427,12 +7468,23 @@ class QuantTerminalBackend:
                 oi_3m_read=oi3_read,
                 oi_3m_feature=oi3_feat,
             )
+            proto_sigs, proto_st = apply_hold_fixed_sl_after_evaluate(
+                self.scanner_cfg,
+                self._ema8_prototype_state,
+                proto_st,
+                proto_sigs,
+                _proto_eval_snap,
+                backend=self,
+            )
             signals.extend(proto_sigs)
             prev_proto = dict(self.strategy_status.get("ema8_prototype") or {})
             prev_proto.update(proto_st)
             if getattr(self, "exit_failure_banner", None):
                 prev_proto["block_reason"] = f"EXIT FAILED — {self.exit_failure_banner.get('error')}"
-            elif prev_proto.get("last_exit_reason") == "OPPOSITE_8EMA_CLOSE":
+            elif (
+                prev_proto.get("last_exit_reason") == "OPPOSITE_8EMA_CLOSE"
+                and proto_cfg.get("exit_on_opposite_8ema_close", True) is not False
+            ):
                 prev_proto["block_reason"] = "Opposite Close — Exited"
             self.strategy_status["ema8_prototype"] = prev_proto
             try:
