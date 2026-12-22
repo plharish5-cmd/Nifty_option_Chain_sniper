@@ -119,6 +119,9 @@ async def _desk_parity_marketfeed_quote(broker: Any, sec_int: int, timeout: floa
             if res.status_code != 200:
                 log.debug("Desk-parity quote HTTP %s for %s", res.status_code, sec_int)
                 return {}
+            from analyst.dhan_cross_process_pace_8510 import note_dhan_request_success
+
+            note_dhan_request_success("marketfeed")
             if _gate is not None:
                 _gate.note_success()
         data = res.json().get("data") or {}

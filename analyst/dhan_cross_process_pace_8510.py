@@ -71,6 +71,7 @@ def _empty_state() -> dict:
         "backoff_until_wall": 0.0,
         "in_flight": 0,
         "in_flight_since_wall": 0.0,
+        "consecutive_429": 0,
     }
 
 
@@ -108,6 +109,7 @@ def normalize_pace_state(data: dict) -> dict:
         "backoff_until_wall": max(0.0, buw),
         "in_flight": in_flight,
         "in_flight_since_wall": max(0.0, since_wall) if in_flight else 0.0,
+        "consecutive_429": int(data.get("consecutive_429") or 0),
     }
 
 
@@ -134,6 +136,7 @@ def _save_state(path: Path, state: dict) -> None:
                 "in_flight_since_mono": float(state.get("in_flight_since_mono") or 0.0)
                 if int(state.get("in_flight") or 0)
                 else 0.0,
+                "consecutive_429": int(state.get("consecutive_429") or 0),
                 "wall": now_wall,
             }
         ),
@@ -195,20 +198,44 @@ def _release_slot(path: Path, lock_name: str) -> None:
         _save_state(path, st)
 
 
+def backoff_seconds_for_consecutive_429(bucket: str, consecutive_429: int) -> float:
+    """Bounded exponential ladder after repeated 429s (1-based streak count)."""
+    n = max(1, int(consecutive_429))
+    if bucket == "optionchain":
+        ladder = [OPTIONCHAIN_429_BACKOFF_SEC, 12.0, 24.0, 30.0]
+        cap = 30.0
+    elif bucket == "marketfeed":
+        ladder = [MARKETFEED_429_BACKOFF_SEC, 5.0, 10.0, 20.0]
+        cap = 20.0
+    else:
+        ladder = [2.0, 4.0, 8.0]
+        cap = 16.0
+    idx = min(n - 1, len(ladder) - 1)
+    return min(cap, float(ladder[idx]))
+
+
 def note_dhan_rate_limited(bucket: str, *, status_code: int = 429) -> None:
     if int(status_code) != 429:
         return
-    if bucket == "optionchain":
-        extra = OPTIONCHAIN_429_BACKOFF_SEC
-    elif bucket == "marketfeed":
-        extra = MARKETFEED_429_BACKOFF_SEC
-    else:
-        extra = 2.0
     path = _state_path(bucket)
     with _exclusive_pace_lock(bucket):
         st = _load_state(path)
+        streak = int(st.get("consecutive_429") or 0) + 1
+        st["consecutive_429"] = streak
+        extra = backoff_seconds_for_consecutive_429(bucket, streak)
         until = time.time() + float(extra)
         st["backoff_until_wall"] = max(float(st.get("backoff_until_wall") or 0.0), until)
+        _save_state(path, st)
+
+
+def note_dhan_request_success(bucket: str) -> None:
+    """Reset consecutive 429 streak after a completed 200 OK on this bucket."""
+    path = _state_path(bucket)
+    with _exclusive_pace_lock(bucket):
+        st = _load_state(path)
+        if int(st.get("consecutive_429") or 0) == 0:
+            return
+        st["consecutive_429"] = 0
         _save_state(path, st)
 
 
@@ -257,27 +284,16 @@ def wait_optionchain_slot(min_gap: float = MIN_OPTIONCHAIN_GAP_SEC) -> None:
 
 
 def cache_expirylist(session_day: str, expiries: list) -> None:
-    path = _pace_path(f"expirylist_{session_day}.json")
-    path.write_text(
-        json.dumps({"day": session_day, "expiries": list(expiries), "saved_mono": time.monotonic()}),
-        encoding="utf-8",
-    )
+    from analyst.dhan_expirylist_cache_8510 import store_expirylist
+
+    store_expirylist(list(expiries), session_day=session_day)
 
 
 def load_cached_expirylist(session_day: str, *, max_age_sec: float = EXPIRYLIST_CACHE_TTL_SEC) -> Optional[list]:
-    path = _pace_path(f"expirylist_{session_day}.json")
-    if not path.exists():
-        return None
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-        if str(data.get("day")) != session_day:
-            return None
-        if (time.monotonic() - float(data.get("saved_mono") or 0.0)) > float(max_age_sec):
-            return None
-        ex = data.get("expiries")
-        return list(ex) if isinstance(ex, list) and ex else None
-    except Exception:
-        return None
+    del max_age_sec  # daily session cache — no mono TTL for same IST day
+    from analyst.dhan_expirylist_cache_8510 import get_cached_expirylist
+
+    return get_cached_expirylist(session_day=session_day)
 
 
 def reset_pace_state_for_tests() -> None:

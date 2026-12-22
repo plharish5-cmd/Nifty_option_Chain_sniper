@@ -1934,9 +1934,9 @@ class DhanBroker:
         return bool(token and client and len(token) > 20)
 
     async def get_fundlimit(self) -> Dict[str, Any]:
-        """Queries /v2/fundlimit (cached for 10s to prevent API rate limits)."""
+        """Queries /v2/fundlimit (cached for 20s to prevent API rate limits)."""
         now = time.time()
-        if self._cached_funds and (now - self._last_funds_call < 10.0):
+        if self._cached_funds and (now - self._last_funds_call < 20.0):
             return self._cached_funds
 
         if not self.is_configured():
@@ -2158,6 +2158,9 @@ class DhanBroker:
                         headers=self._headers(),
                     )
             if res.status_code == 200:
+                from analyst.dhan_cross_process_pace_8510 import note_dhan_request_success
+
+                note_dhan_request_success("marketfeed")
                 d = res.json().get("data", {})
                 for seg, sec_map in d.items():
                     if isinstance(sec_map, dict):
@@ -9861,7 +9864,9 @@ class QuantTerminalBackend:
         for partial_pos, partial_reason, partial_spot, partial_qty in resume_partial:
             partial_pos["_close_qty"] = int(partial_qty)
             self._spawn_close(partial_pos, partial_reason, partial_spot)
-        return positions
+        from analyst.position_execution_book_label_8510 import enrich_position_execution_fields
+
+        return [enrich_position_execution_fields(dict(p)) for p in positions]
 
     def _spawn_close(self, pos: Dict[str, Any], reason: str, spot_exit: Optional[float]) -> None:
         """Start one close per position and keep its handle.

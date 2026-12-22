@@ -207,6 +207,13 @@ class DhanREST:
                     raise err
                 b.forgive()
                 self.token_ok = True
+                if pace_bucket:
+                    try:
+                        from analyst.dhan_cross_process_pace_8510 import note_dhan_request_success
+
+                        note_dhan_request_success(pace_bucket)
+                    except Exception:
+                        pass
                 return data
             err = self._classify(r.status_code, r.text)
             self.last_error = f"{path}: {err}"
@@ -242,23 +249,21 @@ class DhanREST:
         return _arrays_to_candles(d)
 
     async def expiry_list(self, scrip: int = 13, seg: str = "IDX_I") -> List[str]:
-        from ..timeutil import now_epoch
-
-        today = time.strftime("%Y-%m-%d", time.gmtime(now_epoch() + 19800))
         try:
-            from analyst.dhan_cross_process_pace_8510 import cache_expirylist, load_cached_expirylist
+            from analyst.dhan_expirylist_cache_8510 import get_cached_expirylist, ist_session_day, store_expirylist
 
-            cached = load_cached_expirylist(today)
+            day = ist_session_day()
+            cached = get_cached_expirylist(scrip, seg, session_day=day)
             if cached:
                 return cached
         except Exception:
-            pass
+            day = None
         d = await self._call("POST", "/optionchain/expirylist", "chain", {"UnderlyingScrip": scrip, "UnderlyingSeg": seg})
         exps = list(d.get("data") or [])
         try:
-            from analyst.dhan_cross_process_pace_8510 import cache_expirylist
+            from analyst.dhan_expirylist_cache_8510 import ist_session_day, store_expirylist
 
-            cache_expirylist(today, exps)
+            store_expirylist(exps, scrip=scrip, seg=seg, session_day=day or ist_session_day())
         except Exception:
             pass
         return exps

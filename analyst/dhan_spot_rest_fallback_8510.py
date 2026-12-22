@@ -139,6 +139,9 @@ async def entry_rest_ltp_lookup(
             prices = _parse_ltp_payload(data)
             if not prices:
                 return {}, _error_from_body(body, res.status_code)
+            from analyst.dhan_cross_process_pace_8510 import note_dhan_request_success
+
+            note_dhan_request_success("marketfeed")
             gate.note_success()
             gate.store_prices(prices)
             return dict(prices), None

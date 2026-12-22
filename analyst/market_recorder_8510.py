@@ -495,7 +495,10 @@ class MarketRecorder:
             if response.status_code==429:
                 note_dhan_rate_limited("marketfeed")
                 self.quote_backoff=time.time()+self.cfg['quote_backoff_seconds'];response.raise_for_status()
-            response.raise_for_status();payload=response.json().get('data',{}).get('NSE_FNO',{})
+            response.raise_for_status()
+            from analyst.dhan_cross_process_pace_8510 import note_dhan_request_success
+            note_dhan_request_success("marketfeed")
+            payload=response.json().get('data',{}).get('NSE_FNO',{})
             received=time.time()
             for contract in contracts:
                 quote=payload.get(str(contract['security_id']))

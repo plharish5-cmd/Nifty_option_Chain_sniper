@@ -632,23 +632,54 @@ class DhanAlgoExecutor:
         if token and client_id:
             try:
                 headers = {"access-token": token, "client-id": client_id, "Content-Type": "application/json"}
+                from analyst.dhan_expirylist_cache_8510 import fetch_expirylist_sync, fetch_optionchain_sync
+
                 with httpx.Client(timeout=4.0) as client:
-                    r_exp = client.post(f"{self._dhan_base_url}/optionchain/expirylist", json={"UnderlyingScrip": 13, "UnderlyingSeg": "IDX_I"}, headers=headers)
-                    exp_list = r_exp.json().get("data", []) if r_exp.status_code == 200 else []
+                    def _post_expiry() -> tuple:
+                        r_exp = client.post(
+                            f"{self._dhan_base_url}/optionchain/expirylist",
+                            json={"UnderlyingScrip": 13, "UnderlyingSeg": "IDX_I"},
+                            headers=headers,
+                        )
+                        try:
+                            body = r_exp.json()
+                        except Exception:
+                            body = {}
+                        return int(r_exp.status_code), body if isinstance(body, dict) else {}
+
+                    exp_list = fetch_expirylist_sync(_post_expiry)
                     if exp_list:
                         active_exp = exp_list[0]
-                        r_oc = client.post(f"{self._dhan_base_url}/optionchain", json={"UnderlyingScrip": 13, "UnderlyingSeg": "IDX_I", "Expiry": active_exp}, headers=headers)
-                        if r_oc.status_code == 200:
-                            data = r_oc.json().get("data", {})
-                            oc = data.get("oc", {})
-                            stk_data = oc.get(f"{strike:.6f}") or oc.get(str(int(strike)))
-                            if stk_data:
-                                opt_info = stk_data.get(option_type.lower(), {})
-                                real_sid = str(opt_info.get("security_id") or "")
-                                real_ltp = float(opt_info.get("last_price") or est_ltp)
-                                if real_sid and real_sid != "0":
-                                    DhanAlgoExecutor._cached_atm_lookup[cache_key] = (strike, real_sid, symbol, real_ltp, now_t)
-                                    return strike, real_sid, symbol, real_ltp
+
+                        def _post_chain() -> tuple:
+                            r_oc = client.post(
+                                f"{self._dhan_base_url}/optionchain",
+                                json={"UnderlyingScrip": 13, "UnderlyingSeg": "IDX_I", "Expiry": active_exp},
+                                headers=headers,
+                            )
+                            try:
+                                body = r_oc.json()
+                            except Exception:
+                                body = {}
+                            return int(r_oc.status_code), body if isinstance(body, dict) else {}
+
+                        oc_resp = fetch_optionchain_sync(_post_chain)
+                        data = oc_resp.get("data") if isinstance(oc_resp.get("data"), dict) else oc_resp
+                        oc = (data or {}).get("oc", {})
+                        stk_data = oc.get(f"{strike:.6f}") or oc.get(str(int(strike)))
+                        if stk_data:
+                            opt_info = stk_data.get(option_type.lower(), {})
+                            real_sid = str(opt_info.get("security_id") or "")
+                            real_ltp = float(opt_info.get("last_price") or est_ltp)
+                            if real_sid and real_sid != "0":
+                                DhanAlgoExecutor._cached_atm_lookup[cache_key] = (
+                                    strike,
+                                    real_sid,
+                                    symbol,
+                                    real_ltp,
+                                    now_t,
+                                )
+                                return strike, real_sid, symbol, real_ltp
             except Exception as exc:
                 log.warning("Direct Dhan option chain strike resolution error: %s", exc)
 
@@ -675,8 +706,29 @@ class DhanAlgoExecutor:
                 fund_data = r_fund.json() if r_fund.status_code == 200 else {}
                 avail_balance = float(fund_data.get("availabelBalance") or fund_data.get("availableBalance") or 0.0)
 
-                r_exp = await client.post(f"{self._dhan_base_url}/optionchain/expirylist", json={"UnderlyingScrip": 13, "UnderlyingSeg": "IDX_I"}, headers=headers)
-                expiries = r_exp.json().get("data") if r_exp.status_code == 200 else []
+                import asyncio as _asyncio
+                from analyst.dhan_expirylist_cache_8510 import fetch_expirylist_sync
+
+                def _conn_expiry_sync() -> list:
+                    with httpx.Client(timeout=8.0) as sync_client:
+                        def _post() -> tuple:
+                            r_exp = sync_client.post(
+                                f"{self._dhan_base_url}/optionchain/expirylist",
+                                json={"UnderlyingScrip": 13, "UnderlyingSeg": "IDX_I"},
+                                headers=headers,
+                            )
+                            try:
+                                body = r_exp.json()
+                            except Exception:
+                                body = {}
+                            return int(r_exp.status_code), body if isinstance(body, dict) else {}
+
+                        return fetch_expirylist_sync(_post)
+
+                try:
+                    expiries = await _asyncio.to_thread(_conn_expiry_sync)
+                except Exception:
+                    expiries = []
                 active_expiry = expiries[0] if expiries else "2026-11-03"
 
                 spot = self._last_evaluated_spot if (self._last_evaluated_spot and self._last_evaluated_spot > 0) else 0.0

@@ -93,11 +93,17 @@ def normalize_synthetic_backtest_row(row: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def tag_immutable_master_row(row: Dict[str, Any]) -> Dict[str, Any]:
+    from analyst.position_execution_book_label_8510 import enrich_position_execution_fields
+
     out = dict(row)
     out["data_source_tag"] = DATA_SOURCE_IMMUTABLE
     out["Data_Type"] = f"{DATA_SOURCE_IMMUTABLE} ({out.get('mode') or 'PAPER'})"
-    out["price_type"] = "REAL_ALGO_MASTER"
-    return out
+    enriched = enrich_position_execution_fields(out)
+    if enriched.get("execution_book_label") == "REAL ALGO":
+        enriched["Data_Type"] = f"{DATA_SOURCE_IMMUTABLE} (LIVE FILL)"
+    elif "REJECTED" in str(enriched.get("execution_book_label") or ""):
+        enriched["Data_Type"] = f"{DATA_SOURCE_IMMUTABLE} (PAPER — LIVE REJECTED)"
+    return enriched
 
 
 def merge_master_and_synthetic(
@@ -303,11 +309,27 @@ def fetch_master_trades(
         q += " AND trade_date<=?"
         args.append(end[:10])
     q += " ORDER BY entry_time_ist ASC"
+    live_by_position: Dict[str, Dict[str, Any]] = {}
     try:
         with sqlite3.connect(f"file:{ledger_db}?mode=ro", uri=True, timeout=3) as conn:
             conn.row_factory = sqlite3.Row
             ensure_algo_execution_master(conn)
             rows = [dict(r) for r in conn.execute(q, args)]
+            pos_ids = [str(r.get("position_id") or "") for r in rows if r.get("position_id")]
+            if pos_ids:
+                placeholders = ",".join("?" * len(pos_ids))
+                try:
+                    for live_row in conn.execute(
+                        f"SELECT position_id, live_filled, live_order_id FROM positions WHERE position_id IN ({placeholders})",
+                        pos_ids,
+                    ):
+                        pid = str(live_row[0])
+                        live_by_position[pid] = {
+                            "live_filled": live_row[1],
+                            "live_order_id": live_row[2],
+                        }
+                except sqlite3.Error:
+                    pass
     except sqlite3.Error as exc:
         log.warning("algo_execution_master read failed: %s", exc)
         return []
@@ -319,6 +341,8 @@ def fetch_master_trades(
         mode = str(r.get("mode") or "PAPER_ONLY")
         trade_date = str(r.get("trade_date") or "")[:10]
         net = r.get("net_pnl_inr")
+        pos_id = str(r.get("position_id") or "")
+        live_meta = live_by_position.get(pos_id) or {}
         out.append(
             {
                 "trade_id": r["row_id"],
@@ -357,14 +381,17 @@ def fetch_master_trades(
                 "data_source": "algo_execution_master",
                 "data_source_tag": DATA_SOURCE_IMMUTABLE,
                 "Data_Type": f"{DATA_SOURCE_IMMUTABLE} ({mode})",
-                "price_type": "REAL_ALGO_MASTER",
+                "live_filled": live_meta.get("live_filled"),
+                "live_order_id": live_meta.get("live_order_id"),
                 "mode": mode,
                 "execution_mode": mode,
                 "replay_mode": "IMMUTABLE_MASTER",
                 "source": "MASTER",
             }
         )
-    return out
+    from analyst.position_execution_book_label_8510 import enrich_position_execution_fields
+
+    return [enrich_position_execution_fields(dict(r)) for r in out]
 
 
 def snapshot_for_audit(ledger_db: Path, limit: int = 500) -> str:
@@ -381,7 +408,7 @@ def master_to_backtest_row(m: Dict[str, Any]) -> Dict[str, Any]:
     chg = float(m.get("dhan_charges") or m.get("charges") or 0.0)
     ent = m.get("entry_ist") or m.get("entry_time") or ""
     trade_date = str(ent)[:10] if ent else ""
-    return {
+    row = {
         "Trade_ID": m.get("trade_id") or m.get("position_id"),
         "Date": ent,
         "date_only": trade_date,
@@ -415,10 +442,13 @@ def master_to_backtest_row(m: Dict[str, Any]) -> Dict[str, Any]:
         "Data_Type": "Algo Real Data (Master)",
         "strategy_id": m.get("strategy_id"),
         "source": "MASTER",
-        "price_type": "REAL_ALGO_MASTER",
         "provenance": m.get("provenance") or "LIVE_ALGO_MASTER",
         "data_source_tag": DATA_SOURCE_IMMUTABLE,
-        "Data_Type": f"{DATA_SOURCE_IMMUTABLE} ({m.get('execution_mode') or m.get('mode') or 'PAPER'})",
+        "live_filled": m.get("live_filled"),
+        "live_order_id": m.get("live_order_id"),
         "mode": m.get("mode") or m.get("execution_mode"),
         "execution_mode": m.get("execution_mode") or m.get("mode"),
     }
+    from analyst.position_execution_book_label_8510 import enrich_position_execution_fields
+
+    return enrich_position_execution_fields(row)

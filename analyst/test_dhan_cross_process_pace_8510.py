@@ -8,9 +8,12 @@ import time
 from analyst.dhan_cross_process_pace_8510 import (
     MIN_MARKETFEED_GAP_SEC,
     MARKETFEED_429_BACKOFF_SEC,
+    OPTIONCHAIN_429_BACKOFF_SEC,
+    backoff_seconds_for_consecutive_429,
     cache_expirylist,
     load_cached_expirylist,
     note_dhan_rate_limited,
+    note_dhan_request_success,
     paced_dhan_request,
     normalize_pace_state,
     reset_pace_state_for_tests,
@@ -110,6 +113,34 @@ def test_stale_in_flight_expires_after_ttl(tmp_path, monkeypatch):
     with paced_dhan_request("marketfeed", 0.05):
         pass
     assert time.monotonic() - t0 < 1.5
+
+
+def test_consecutive_429_escalates_marketfeed_backoff(tmp_path, monkeypatch):
+    monkeypatch.setenv("DHAN_PACE_DIR", str(tmp_path))
+    reset_pace_state_for_tests()
+    note_dhan_rate_limited("marketfeed")
+    note_dhan_rate_limited("marketfeed")
+    note_dhan_rate_limited("marketfeed")
+    t0 = time.monotonic()
+    with paced_dhan_request("marketfeed", 0.05):
+        pass
+    assert time.monotonic() - t0 >= 10.0 - 0.25
+
+
+def test_consecutive_429_resets_on_success(tmp_path, monkeypatch):
+    monkeypatch.setenv("DHAN_PACE_DIR", str(tmp_path))
+    reset_pace_state_for_tests()
+    note_dhan_rate_limited("optionchain")
+    note_dhan_rate_limited("optionchain")
+    path = _state_path("optionchain")
+    st = json.loads(path.read_text())
+    assert int(st.get("consecutive_429") or 0) == 2
+    note_dhan_request_success("optionchain")
+    st2 = json.loads(path.read_text())
+    assert int(st2.get("consecutive_429") or 0) == 0
+    assert backoff_seconds_for_consecutive_429("marketfeed", 1) == MARKETFEED_429_BACKOFF_SEC
+    assert backoff_seconds_for_consecutive_429("optionchain", 3) == 24.0
+    assert backoff_seconds_for_consecutive_429("optionchain", 9) == 30.0
 
 
 def test_reboot_resets_future_monotonic_fields(tmp_path, monkeypatch):

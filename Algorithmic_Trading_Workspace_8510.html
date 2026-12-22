@@ -6438,11 +6438,20 @@ input[type=checkbox],input[type=radio] { min-width:14px; min-height:14px; }
             "SPOT ENTRY", "SPOT EXIT", "Option Entry", "Option Exit", "Timestamp", "Exit / Net P&L", "Status",
         ];
 
+        function positionHadLiveFill(row) {
+            if (Number(row.live_filled || 0) === 1) return true;
+            const oid = String(row.live_order_id || "").trim();
+            return oid.length > 0 && oid !== "0" && oid.toLowerCase() !== "null";
+        }
+
         function ordersBookModeLabel(o) {
-            const mode = String(o.mode || "");
+            if (positionHadLiveFill(o)) return "REAL";
+            const mode = String(o.mode || "").toUpperCase();
+            if (mode === "BOTH" || mode === "ALGO_LIVE_ONLY" || mode === "LIVE_ALLOWED" || (mode.includes("LIVE") && !mode.includes("PAPER"))) {
+                return "PAPER (LIVE REJECTED)";
+            }
             const isPaper = mode.includes("PAPER");
-            const isReal = mode.includes("LIVE");
-            return mode === "BOTH" ? "PAPER + REAL" : (isPaper ? "PAPER" : (isReal ? "REAL" : (mode || "—")));
+            return isPaper ? "PAPER" : (mode || "—");
         }
 
         function ordersBookExitPlain(o) {
@@ -7840,16 +7849,17 @@ input[type=checkbox],input[type=radio] { min-width:14px; min-height:14px; }
         }
 
         function replayExecutionBookBadge(t) {
-            const mode = String(t.execution_mode || t.mode || t.book || "").toUpperCase();
-            const src = String(t.source || t.provenance || t.data_source_tag || "").toUpperCase();
-            const priceType = String(t.price_type || "").toUpperCase();
-            const live = mode.includes("LIVE") || mode === "BOTH" || mode === "ALGO_LIVE_ONLY"
-                || mode === "LIVE_ALLOWED" || priceType.includes("REAL_ALGO");
-            const paperOnly = mode === "PAPER_ONLY" || mode === "REAL_ALGO_PAPER" || /SYNTH|SPOT_SYNTH/.test(src);
-            if (live && !paperOnly) {
+            if (positionHadLiveFill(t)) {
                 return { label: "REAL ALGO", badge: "badge-bull", color: "#34d399" };
             }
-            return { label: "PAPER ALGO", badge: "badge-side", color: "#fbbf24" };
+            const mode = String(t.execution_mode || t.mode || t.book || "").toUpperCase();
+            const src = String(t.source || t.provenance || t.data_source_tag || "").toUpperCase();
+            const paperOnly = mode === "PAPER_ONLY" || mode === "REAL_ALGO_PAPER" || /SYNTH|SPOT_SYNTH/.test(src);
+            const liveIntent = mode.includes("LIVE") || mode === "BOTH" || mode === "ALGO_LIVE_ONLY" || mode === "LIVE_ALLOWED";
+            if (liveIntent && !paperOnly) {
+                return { label: "PAPER (LIVE REJECTED)", badge: "badge-side", color: "#fbbf24" };
+            }
+            return { label: "PAPER", badge: "badge-side", color: "#fbbf24" };
         }
 
         function replayTradeSide(t) {
