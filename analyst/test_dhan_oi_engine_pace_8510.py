@@ -44,7 +44,7 @@ def test_oi_post_calls_success_reset_on_200(tmp_path, monkeypatch):
         def __exit__(self, *a):
             return False
 
-        def post(self, url, json=None, headers=None):
+        def post(self, url, json=None, headers=None, **kwargs):
             return _Resp(200, {"status": "success", "data": ["2026-12-30"]})
 
     monkeypatch.setenv("DHAN_ACCESS_TOKEN", "tok" * 8)

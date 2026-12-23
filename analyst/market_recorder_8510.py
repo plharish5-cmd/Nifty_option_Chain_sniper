@@ -487,22 +487,36 @@ class MarketRecorder:
         gate = get_gate(self.backend.broker)
         gate.note_external_send()
         import httpx
-        # Read-only endpoint; independent worker timeout/backoff never touches execution state.
-        with httpx.Client(timeout=self.cfg['quote_timeout_seconds']) as client:
+
+        from analyst.dhan_ipv4_guard_8510 import get_pooled_ipv4_sync_client, reset_pooled_ipv4_sync_client
+
+        read_t = float(self.cfg["quote_timeout_seconds"])
+        try:
+            client = get_pooled_ipv4_sync_client(read_timeout=read_t)
             with paced_dhan_request("marketfeed"):
-                response=client.post(self.backend.broker.base_url+'/marketfeed/quote',
-                    headers=self.backend.broker._headers(),json={'NSE_FNO':[int(c['security_id']) for c in contracts]})
-            if response.status_code==429:
-                note_dhan_rate_limited("marketfeed")
-                self.quote_backoff=time.time()+self.cfg['quote_backoff_seconds'];response.raise_for_status()
+                response = client.post(
+                    self.backend.broker.base_url + "/marketfeed/quote",
+                    headers=self.backend.broker._headers(),
+                    json={"NSE_FNO": [int(c["security_id"]) for c in contracts]},
+                    timeout=read_t,
+                )
+        except httpx.TransportError:
+            reset_pooled_ipv4_sync_client()
+            raise
+        if response.status_code == 429:
+            note_dhan_rate_limited("marketfeed")
+            self.quote_backoff = time.time() + self.cfg["quote_backoff_seconds"]
             response.raise_for_status()
-            from analyst.dhan_cross_process_pace_8510 import note_dhan_request_success
-            note_dhan_request_success("marketfeed")
-            payload=response.json().get('data',{}).get('NSE_FNO',{})
-            received=time.time()
-            for contract in contracts:
-                quote=payload.get(str(contract['security_id']))
-                if quote:self.store.record_tick(contract,quote,received,self.spot)
+        response.raise_for_status()
+        from analyst.dhan_cross_process_pace_8510 import note_dhan_request_success
+
+        note_dhan_request_success("marketfeed")
+        payload = response.json().get("data", {}).get("NSE_FNO", {})
+        received = time.time()
+        for contract in contracts:
+            quote = payload.get(str(contract["security_id"]))
+            if quote:
+                self.store.record_tick(contract, quote, received, self.spot)
 
     def persist_closed(self,now,spot,status):
         day=datetime.fromtimestamp(now,IST).date().isoformat();closed=int(now)//60*60-60

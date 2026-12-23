@@ -17,6 +17,8 @@ MIN_REST_INTERVAL_SEC = 1.5
 KEEPALIVE_REST_MIN_INTERVAL_SEC = 2.5
 REST_CACHE_TTL_SEC = 2.0
 REST_TIMEOUT_SEC = 2.5
+SPOT_CONNECT_TIMEOUT_BURST = 2
+SPOT_CONNECT_TIMEOUT_COOLDOWN_SEC = 4.0
 SPOT_MAX_AGE_SEC = 5.0
 ENTRY_TRUST_CACHED_SPOT_SEC = 15.0
 MIN_VALID_NIFTY_SPOT = 10000.0
@@ -25,13 +27,44 @@ MIN_VALID_NIFTY_SPOT = 10000.0
 SPOT_KEEPALIVE_AGE_SEC = 3.5
 
 _keepalive_rest_inflight: bool = False
+_spot_connect_timeout_streak: int = 0
+_spot_connect_timeout_cooldown_until_mono: float = 0.0
+
 
 def _reset_throttle_for_tests() -> None:
-    global _keepalive_rest_inflight
+    global _keepalive_rest_inflight, _spot_connect_timeout_streak, _spot_connect_timeout_cooldown_until_mono
+    from analyst.dhan_ipv4_guard_8510 import reset_pooled_clients_for_tests
     from analyst.marketfeed_scheduler_8510 import _reset_for_tests
 
     _reset_for_tests()
     _keepalive_rest_inflight = False
+    _spot_connect_timeout_streak = 0
+    _spot_connect_timeout_cooldown_until_mono = 0.0
+    reset_pooled_clients_for_tests()
+
+
+def _spot_connect_timeout_cooldown_active() -> bool:
+    return time.monotonic() < float(_spot_connect_timeout_cooldown_until_mono or 0.0)
+
+
+def _record_spot_connect_timeout() -> None:
+    global _spot_connect_timeout_streak, _spot_connect_timeout_cooldown_until_mono
+    _spot_connect_timeout_streak += 1
+    if _spot_connect_timeout_streak >= SPOT_CONNECT_TIMEOUT_BURST:
+        _spot_connect_timeout_cooldown_until_mono = (
+            time.monotonic() + float(SPOT_CONNECT_TIMEOUT_COOLDOWN_SEC)
+        )
+        _spot_connect_timeout_streak = 0
+        log.warning(
+            "Spot REST fallback: %d connect timeouts — skipping marketfeed lock for %.0fs",
+            SPOT_CONNECT_TIMEOUT_BURST,
+            SPOT_CONNECT_TIMEOUT_COOLDOWN_SEC,
+        )
+
+
+def _clear_spot_connect_timeout_streak() -> None:
+    global _spot_connect_timeout_streak
+    _spot_connect_timeout_streak = 0
 
 
 def _parse_ltp_payload(data: Any) -> Dict[str, float]:
@@ -104,8 +137,19 @@ async def entry_rest_ltp_lookup(
     if gate.in_backoff():
         return {}, "rate limited (backoff)"
 
+    if _spot_connect_timeout_cooldown_active():
+        return {}, "connect timeout cooldown"
+
     try:
-        from analyst.dhan_ipv4_guard_8510 import ipv4_async_client
+        import httpx
+
+        from analyst.dhan_ipv4_guard_8510 import (
+            dhan_ipv4_timeout,
+            get_pooled_ipv4_async_client,
+            reset_pooled_ipv4_async_client,
+        )
+
+        req_timeout = dhan_ipv4_timeout(connect=5.0, read=REST_TIMEOUT_SEC, write=REST_TIMEOUT_SEC, pool=2.0)
 
         # Reservation is held across the await: a second coroutine blocks here
         # and then spaces off THIS send, instead of both firing in one second.
@@ -113,12 +157,13 @@ async def entry_rest_ltp_lookup(
             from analyst.dhan_cross_process_pace_8510 import note_dhan_rate_limited, paced_dhan_request_async
 
             async with paced_dhan_request_async("marketfeed"):
-                async with ipv4_async_client(REST_TIMEOUT_SEC) as client:
-                    res = await client.post(
-                        f"{base}/marketfeed/ltp",
-                        json=segment_ids,
-                        headers=headers_fn(),
-                    )
+                client = get_pooled_ipv4_async_client()
+                res = await client.post(
+                    f"{base}/marketfeed/ltp",
+                    json=segment_ids,
+                    headers=headers_fn(),
+                    timeout=req_timeout,
+                )
             body = {}
             try:
                 body = res.json()
@@ -142,13 +187,26 @@ async def entry_rest_ltp_lookup(
             from analyst.dhan_cross_process_pace_8510 import note_dhan_request_success
 
             note_dhan_request_success("marketfeed")
+            _clear_spot_connect_timeout_streak()
             gate.note_success()
             gate.store_prices(prices)
             return dict(prices), None
+    except httpx.ConnectTimeout as exc:
+        reset_pooled_ipv4_async_client()
+        _record_spot_connect_timeout()
+        log.warning("Entry REST LTP connect timeout: %s", exc)
+        return {}, "timeout"
+    except httpx.TransportError as exc:
+        reset_pooled_ipv4_async_client()
+        err_txt = str(exc).strip() or repr(exc)
+        log.warning("Entry REST LTP transport error: %s", err_txt)
+        return {}, err_txt or type(exc).__name__
     except Exception as exc:
         err_txt = str(exc).strip() or repr(exc)
         log.warning("Entry REST LTP fallback failed: %s", err_txt)
         if "timeout" in err_txt.lower():
+            reset_pooled_ipv4_async_client()
+            _record_spot_connect_timeout()
             return {}, "timeout"
         return {}, err_txt or type(exc).__name__
 

@@ -71,25 +71,37 @@ class DhanOIEngine:
         if not headers.get('access-token'):raise ValueError('Dhan credentials unavailable')
         from analyst.dhan_cross_process_pace_8510 import bucket_for_dhan_path, note_dhan_rate_limited, paced_dhan_request
 
-        bucket, gap = bucket_for_dhan_path(path)
-        with httpx.Client(timeout=self.cfg['request_timeout_seconds']) as client:
-            with paced_dhan_request(bucket, gap):
-                response=client.post(self.base_url+path,json=payload,headers=headers)
-            if response.status_code == 429:
-                note_dhan_rate_limited(bucket)
-            elif response.status_code == 200:
-                from analyst.dhan_cross_process_pace_8510 import note_dhan_request_success
+        from analyst.dhan_ipv4_guard_8510 import get_pooled_ipv4_sync_client, reset_pooled_ipv4_sync_client
 
-                note_dhan_request_success(bucket)
-            if response.status_code == 401:
-                handler=getattr(self,'auth_failure_handler',None)
-                if callable(handler):
-                    try:
-                        handler(path,401)
-                    except Exception:
-                        logging.getLogger(__name__).exception('auth_failure_handler failed')
-            response.raise_for_status()
-            return response.json()
+        bucket, gap = bucket_for_dhan_path(path)
+        read_t = float(self.cfg["request_timeout_seconds"])
+        try:
+            client = get_pooled_ipv4_sync_client(read_timeout=read_t)
+            with paced_dhan_request(bucket, gap):
+                response = client.post(
+                    self.base_url + path,
+                    json=payload,
+                    headers=headers,
+                    timeout=read_t,
+                )
+        except httpx.TransportError:
+            reset_pooled_ipv4_sync_client()
+            raise
+        if response.status_code == 429:
+            note_dhan_rate_limited(bucket)
+        elif response.status_code == 200:
+            from analyst.dhan_cross_process_pace_8510 import note_dhan_request_success
+
+            note_dhan_request_success(bucket)
+        if response.status_code == 401:
+            handler = getattr(self, "auth_failure_handler", None)
+            if callable(handler):
+                try:
+                    handler(path, 401)
+                except Exception:
+                    logging.getLogger(__name__).exception("auth_failure_handler failed")
+        response.raise_for_status()
+        return response.json()
     def get_dhan_oi_bias(self,force=False):
         with self.lock:
             now=time.time()

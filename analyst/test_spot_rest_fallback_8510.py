@@ -134,12 +134,11 @@ def test_rate_limit_throttle_reuses_cache_without_second_http():
         calls["n"] += 1
         return FakeResp()
 
-    with patch("analyst.dhan_ipv4_guard_8510.ipv4_async_client") as mcc:
+    with patch("analyst.dhan_ipv4_guard_8510.get_pooled_ipv4_async_client") as mgp:
         client = AsyncMock()
-        client.__aenter__.return_value = client
-        client.__aexit__.return_value = None
         client.post = fake_post
-        mcc.return_value = client
+        client.is_closed = False
+        mgp.return_value = client
 
         p1, e1 = asyncio.run(entry_rest_ltp_lookup(broker, {"IDX_I": [13]}))
         assert e1 is None and p1["13"] == 25800.0
@@ -148,3 +147,24 @@ def test_rate_limit_throttle_reuses_cache_without_second_http():
         p2, e2 = asyncio.run(entry_rest_ltp_lookup(broker, {"IDX_I": [13]}))
         assert e2 is None and p2["13"] == 25800.0
         assert calls["n"] == 1
+
+
+def test_connect_timeout_burst_enables_cooldown_without_pinning_marketfeed():
+    _reset_throttle_for_tests()
+    broker = _broker()
+    import httpx
+
+    class _TimeoutClient:
+        is_closed = False
+
+        async def post(self, *a, **k):
+            raise httpx.ConnectTimeout("timed out")
+
+    with patch(
+        "analyst.dhan_ipv4_guard_8510.get_pooled_ipv4_async_client",
+        return_value=_TimeoutClient(),
+    ):
+        asyncio.run(entry_rest_ltp_lookup(broker, {"IDX_I": [13]}))
+        asyncio.run(entry_rest_ltp_lookup(broker, {"IDX_I": [13]}))
+        _p, err = asyncio.run(entry_rest_ltp_lookup(broker, {"IDX_I": [13]}))
+        assert _p == {} and "cooldown" in str(err)
