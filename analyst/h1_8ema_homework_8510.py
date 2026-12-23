@@ -1,10 +1,13 @@
 """H1 8-EMA Homework: stable trigger keys, consumed-bar tracking, live entry spot."""
 from __future__ import annotations
 
+import logging
 import sqlite3
 from datetime import datetime
 from typing import Any, Dict, Optional, Tuple
 from zoneinfo import ZoneInfo
+
+log = logging.getLogger(__name__)
 
 from analyst.dhan_spot_rest_fallback_8510 import trusted_cached_nifty_spot
 from analyst.homework_open_gate_8510 import ensure_homework_ledger_tables
@@ -13,6 +16,7 @@ from analyst.ledger_sqlite_8510 import connect_ledger
 IST = ZoneInfo("Asia/Kolkata")
 
 DEFAULT_ENTRY_SPOT_MAX_AGE_SEC = 25.0
+DEFAULT_ENTRY_SPOT_MAX_DRIFT_PTS = 50.0
 
 
 def homework_trigger_key(sig: Dict[str, Any]) -> str:
@@ -91,15 +95,40 @@ def homework_entry_spot(
         cfg = getattr(backend, "scanner_cfg", {}) or {}
         max_age = float(cfg.get("h1_homework_entry_spot_max_age_sec", max_age_sec) or max_age_sec)
     except (TypeError, ValueError):
+        cfg = {}
         max_age = max_age_sec
     tele = getattr(backend, "cached_telemetry", None) or {}
     spot_blob = tele.get("spot") if isinstance(tele, dict) else None
+    if isinstance(spot_blob, dict) and spot_blob.get("is_stale") is True:
+        spot_blob = None
+    try:
+        max_drift = float(
+            cfg.get("h1_homework_entry_spot_max_drift_pts", DEFAULT_ENTRY_SPOT_MAX_DRIFT_PTS)
+            or DEFAULT_ENTRY_SPOT_MAX_DRIFT_PTS
+        )
+    except (TypeError, ValueError):
+        max_drift = DEFAULT_ENTRY_SPOT_MAX_DRIFT_PTS
+
+    def _reject_telemetry_outlier(telemetry_px: float) -> bool:
+        if stale_fallback <= 0 or max_drift <= 0:
+            return False
+        drift = abs(float(telemetry_px) - stale_fallback)
+        if drift > max_drift:
+            log.warning(
+                "homework entry spot: telemetry %.2f drifts %.1f pts from signal bar %.2f; using signal bar",
+                telemetry_px,
+                drift,
+                stale_fallback,
+            )
+            return True
+        return False
+
     px, _age = trusted_cached_nifty_spot(spot_blob, max_age_sec=max_age)
-    if px and float(px) > 0:
+    if px and float(px) > 0 and not _reject_telemetry_outlier(float(px)):
         return float(px)
     try:
         cached = float((spot_blob or {}).get("price") or 0.0)
-        if cached > 0 and _spot_blob_fresh(spot_blob, max_age):
+        if cached > 0 and _spot_blob_fresh(spot_blob, max_age) and not _reject_telemetry_outlier(cached):
             return cached
     except (TypeError, ValueError):
         pass

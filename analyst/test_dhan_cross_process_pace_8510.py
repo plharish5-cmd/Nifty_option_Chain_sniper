@@ -127,6 +127,27 @@ def test_consecutive_429_escalates_marketfeed_backoff(tmp_path, monkeypatch):
     assert time.monotonic() - t0 >= 10.0 - 0.25
 
 
+def test_429_then_200_then_429_restarts_ladder_at_step_one(tmp_path, monkeypatch):
+    monkeypatch.setenv("DHAN_PACE_DIR", str(tmp_path))
+    reset_pace_state_for_tests()
+    note_dhan_rate_limited("optionchain")
+    note_dhan_rate_limited("optionchain")
+    path = _state_path("optionchain")
+    st = json.loads(path.read_text())
+    assert int(st.get("consecutive_429") or 0) == 2
+    note_dhan_request_success("optionchain")
+    note_dhan_rate_limited("optionchain")
+    st2 = json.loads(path.read_text())
+    assert int(st2.get("consecutive_429") or 0) == 1
+    assert backoff_seconds_for_consecutive_429("optionchain", 1) == OPTIONCHAIN_429_BACKOFF_SEC
+    t0 = time.monotonic()
+    with paced_dhan_request("optionchain", 0.05):
+        pass
+    elapsed = time.monotonic() - t0
+    assert elapsed < OPTIONCHAIN_429_BACKOFF_SEC * 1.75, "second 429 should use ~6s backoff, not 12s step-2"
+    assert elapsed >= OPTIONCHAIN_429_BACKOFF_SEC - 0.35
+
+
 def test_consecutive_429_resets_on_success(tmp_path, monkeypatch):
     monkeypatch.setenv("DHAN_PACE_DIR", str(tmp_path))
     reset_pace_state_for_tests()

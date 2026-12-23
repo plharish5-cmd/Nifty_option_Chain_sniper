@@ -4665,10 +4665,13 @@ class QuantTerminalBackend:
             is_open, _ = self.is_nse_market_open(dt)
         except TypeError:
             is_open, _ = self.is_nse_market_open()
-        from analyst.offhours_cleanup_8510 import resolve_position_cleanup_reason
+        from analyst.offhours_cleanup_8510 import (
+            fetch_open_positions_for_cleanup,
+            resolve_position_cleanup_reason,
+        )
 
         closed_positions: List[Dict[str, Any]] = []
-        for p in self.get_active_positions():
+        for p in fetch_open_positions_for_cleanup(self.ledger_db):
             pos_id = p.get("position_id")
             if not pos_id:
                 continue

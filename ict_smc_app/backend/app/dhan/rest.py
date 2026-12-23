@@ -23,9 +23,11 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import sys
 import time
 from datetime import datetime
-from typing import Any, Dict, List, Optional
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
 
 import httpx
 
@@ -33,6 +35,59 @@ from .. import config
 from ..timeutil import IST
 
 log = logging.getLogger("dhan.rest")
+
+_OC_ROOT = Path(__file__).resolve().parents[4]
+_ANALYST_WARNED: set[str] = set()
+
+
+def _ensure_oc_root_on_sys_path() -> Path:
+    root = _OC_ROOT
+    root_s = str(root)
+    if root_s not in sys.path:
+        sys.path.insert(0, root_s)
+    return root
+
+
+def _warn_analyst_once(key: str, exc: BaseException) -> None:
+    if key in _ANALYST_WARNED:
+        return
+    _ANALYST_WARNED.add(key)
+    log.warning("analyst integration unavailable (%s): %r", key, exc)
+
+
+def _pace_bucket_for_path(path: str) -> Tuple[Optional[str], Optional[float]]:
+    _ensure_oc_root_on_sys_path()
+    try:
+        from analyst.dhan_cross_process_pace_8510 import bucket_for_dhan_path
+
+        bucket, gap = bucket_for_dhan_path(path)
+        return bucket, gap
+    except Exception as exc:
+        _warn_analyst_once("dhan_cross_process_pace_8510.bucket_for_dhan_path", exc)
+        return None, None
+
+
+def _note_dhan_rate_limited(bucket: str) -> None:
+    _ensure_oc_root_on_sys_path()
+    try:
+        from analyst.dhan_cross_process_pace_8510 import note_dhan_rate_limited
+
+        note_dhan_rate_limited(bucket)
+    except Exception as exc:
+        _warn_analyst_once("dhan_cross_process_pace_8510.note_dhan_rate_limited", exc)
+
+
+def _note_dhan_request_success(bucket: str) -> None:
+    _ensure_oc_root_on_sys_path()
+    try:
+        from analyst.dhan_cross_process_pace_8510 import note_dhan_request_success
+
+        note_dhan_request_success(bucket)
+    except Exception as exc:
+        _warn_analyst_once("dhan_cross_process_pace_8510.note_dhan_request_success", exc)
+
+
+_ensure_oc_root_on_sys_path()
 
 
 class DhanError(RuntimeError):
@@ -170,26 +225,20 @@ class DhanREST:
                 self._count(bucket)
                 pace_bucket = pace_gap = None
                 if any(x in path for x in ("optionchain", "marketfeed", "charts/intraday")):
-                    try:
-                        from analyst.dhan_cross_process_pace_8510 import bucket_for_dhan_path
-
-                        pace_bucket, pace_gap = bucket_for_dhan_path(path)
-                    except Exception:
-                        pace_bucket = pace_gap = None
+                    pace_bucket, pace_gap = _pace_bucket_for_path(path)
                 if pace_bucket:
-                    from analyst.dhan_cross_process_pace_8510 import paced_dhan_request_async
+                    try:
+                        from analyst.dhan_cross_process_pace_8510 import paced_dhan_request_async
 
-                    async with paced_dhan_request_async(pace_bucket, pace_gap):
+                        async with paced_dhan_request_async(pace_bucket, pace_gap):
+                            r = await self.client.request(method, url, json=body, headers=h)
+                    except Exception as exc:
+                        _warn_analyst_once("dhan_cross_process_pace_8510.paced_dhan_request_async", exc)
                         r = await self.client.request(method, url, json=body, headers=h)
                 else:
                     r = await self.client.request(method, url, json=body, headers=h)
                 if r.status_code == 429 and pace_bucket:
-                    try:
-                        from analyst.dhan_cross_process_pace_8510 import note_dhan_rate_limited
-
-                        note_dhan_rate_limited(pace_bucket)
-                    except Exception:
-                        pass
+                    _note_dhan_rate_limited(pace_bucket)
             except (httpx.TransportError, httpx.TimeoutException) as e:
                 self.last_error = f"{path}: network {type(e).__name__}"
                 if attempt == retries:
@@ -208,12 +257,7 @@ class DhanREST:
                 b.forgive()
                 self.token_ok = True
                 if pace_bucket:
-                    try:
-                        from analyst.dhan_cross_process_pace_8510 import note_dhan_request_success
-
-                        note_dhan_request_success(pace_bucket)
-                    except Exception:
-                        pass
+                    _note_dhan_request_success(pace_bucket)
                 return data
             err = self._classify(r.status_code, r.text)
             self.last_error = f"{path}: {err}"
@@ -249,6 +293,8 @@ class DhanREST:
         return _arrays_to_candles(d)
 
     async def expiry_list(self, scrip: int = 13, seg: str = "IDX_I") -> List[str]:
+        day = None
+        _ensure_oc_root_on_sys_path()
         try:
             from analyst.dhan_expirylist_cache_8510 import get_cached_expirylist, ist_session_day, store_expirylist
 
@@ -256,16 +302,16 @@ class DhanREST:
             cached = get_cached_expirylist(scrip, seg, session_day=day)
             if cached:
                 return cached
-        except Exception:
-            day = None
+        except Exception as exc:
+            _warn_analyst_once("dhan_expirylist_cache_8510.read", exc)
         d = await self._call("POST", "/optionchain/expirylist", "chain", {"UnderlyingScrip": scrip, "UnderlyingSeg": seg})
         exps = list(d.get("data") or [])
         try:
             from analyst.dhan_expirylist_cache_8510 import ist_session_day, store_expirylist
 
             store_expirylist(exps, scrip=scrip, seg=seg, session_day=day or ist_session_day())
-        except Exception:
-            pass
+        except Exception as exc:
+            _warn_analyst_once("dhan_expirylist_cache_8510.write", exc)
         return exps
 
     async def option_chain(self, expiry: str, scrip: int = 13, seg: str = "IDX_I") -> Dict[str, Any]:

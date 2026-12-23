@@ -77,6 +77,10 @@ class DhanOIEngine:
                 response=client.post(self.base_url+path,json=payload,headers=headers)
             if response.status_code == 429:
                 note_dhan_rate_limited(bucket)
+            elif response.status_code == 200:
+                from analyst.dhan_cross_process_pace_8510 import note_dhan_request_success
+
+                note_dhan_request_success(bucket)
             if response.status_code == 401:
                 handler=getattr(self,'auth_failure_handler',None)
                 if callable(handler):

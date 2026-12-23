@@ -1,10 +1,14 @@
 """Off-hours entry guard and stray-position cleanup helpers (8510 desk)."""
 from __future__ import annotations
 
+import sqlite3
+import time
 from datetime import date, datetime, time as dtime
-from typing import Any, Dict, Optional, Tuple
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
 
 from analyst.ema8_display_audit_8510 import spot_quote_stale
+from analyst.ledger_sqlite_8510 import connect_ledger
 
 
 def parse_contract_expiry_date(symbol: str) -> Optional[date]:
@@ -59,6 +63,51 @@ def resolve_position_cleanup_reason(
     if not market_open:
         return "OFF_HOURS_CLEANUP"
     return None
+
+
+_OPEN_STATUS = ("OPEN", "EXIT_PENDING", "EXIT_FAILED")
+
+
+def fetch_open_positions_for_cleanup(
+    ledger_db: Any,
+    *,
+    max_attempts: int = 4,
+    retry_sleep_sec: float = 0.05,
+) -> List[Dict[str, Any]]:
+    """Lightweight open-position rows for cleanup (read-only + brief lock retry)."""
+    path = Path(str(ledger_db))
+    if not path.is_file():
+        return []
+    placeholders = ",".join("?" * len(_OPEN_STATUS))
+    sql = (
+        f"SELECT position_id, symbol, status, mode FROM positions "
+        f"WHERE status IN ({placeholders})"
+    )
+    last_exc: Optional[Exception] = None
+    for attempt in range(int(max_attempts)):
+        try:
+            conn = connect_ledger(str(path), read_only=True, timeout_sec=2.0, busy_timeout_ms=2500)
+            try:
+                rows = conn.execute(sql, _OPEN_STATUS).fetchall()
+            finally:
+                conn.close()
+            return [
+                {
+                    "position_id": r[0],
+                    "symbol": r[1],
+                    "status": r[2],
+                    "mode": r[3],
+                }
+                for r in rows
+            ]
+        except sqlite3.OperationalError as exc:
+            last_exc = exc
+            if "locked" not in str(exc).lower() or attempt >= max_attempts - 1:
+                raise
+            time.sleep(retry_sleep_sec * (attempt + 1))
+    if last_exc:
+        raise last_exc
+    return []
 
 
 def format_auto_close_log_line(

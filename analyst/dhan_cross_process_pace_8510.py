@@ -236,6 +236,8 @@ def note_dhan_request_success(bucket: str) -> None:
         if int(st.get("consecutive_429") or 0) == 0:
             return
         st["consecutive_429"] = 0
+        # Next 429 after a 200 should ladder from step 1, not inherit an escalated wall.
+        st["backoff_until_wall"] = 0.0
         _save_state(path, st)
 
 

@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import time
 
+import pytest
+
 from analyst.h1_8ema_homework_8510 import (
     homework_entry_spot,
     homework_trigger_key,
@@ -39,9 +41,12 @@ def test_consumed_prevents_retrigger(tmp_path):
 
 def test_homework_entry_spot_prefers_fresh_telemetry():
     backend = _FakeBackend()
+    backend.cached_telemetry = {
+        "spot": {"price": 25635.0, "updated_epoch": time.time()},
+    }
     sig = {"index_price": 25600.0}
     spot = homework_entry_spot(backend, sig)
-    assert spot == 25750.0
+    assert spot == 25635.0
 
 
 def test_homework_entry_spot_falls_back_to_signal_bar():
@@ -49,3 +54,21 @@ def test_homework_entry_spot_falls_back_to_signal_bar():
     backend.cached_telemetry = {"spot": {"price": 25750.0, "updated_epoch": time.time() - 9999}}
     sig = {"index_price": 25600.0}
     assert homework_entry_spot(backend, sig) == 25600.0
+
+
+def test_homework_entry_spot_rejects_telemetry_outlier_vs_signal_bar():
+    backend = _FakeBackend()
+    backend.cached_telemetry = {
+        "spot": {"price": 25360.80, "updated_epoch": time.time(), "is_stale": False},
+    }
+    sig = {"index_price": 25446.30}
+    assert homework_entry_spot(backend, sig) == pytest.approx(25446.30)
+
+
+def test_homework_entry_spot_ignores_stale_flagged_telemetry():
+    backend = _FakeBackend()
+    backend.cached_telemetry = {
+        "spot": {"price": 25360.80, "updated_epoch": time.time(), "is_stale": True},
+    }
+    sig = {"index_price": 25446.30}
+    assert homework_entry_spot(backend, sig) == pytest.approx(25446.30)
