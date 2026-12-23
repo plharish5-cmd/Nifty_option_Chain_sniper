@@ -24,6 +24,17 @@ def ist_session_day() -> str:
     return datetime.now(IST).date().isoformat()
 
 
+def filter_expiries_for_session(expiries: List[str], session_day: str) -> List[str]:
+    """Drop calendar dates strictly before IST session_day (YYYY-MM-DD)."""
+    floor = str(session_day or ist_session_day())
+    out: List[str] = []
+    for raw in expiries or []:
+        s = str(raw).strip()[:10]
+        if len(s) == 10 and s >= floor:
+            out.append(s)
+    return sorted(set(out))
+
+
 def _cache_key(day: str, scrip: int, seg: str) -> str:
     return f"{day}|{int(scrip)}|{str(seg)}"
 
@@ -46,14 +57,19 @@ def get_cached_expirylist(
     day = str(session_day or ist_session_day())
     key = _cache_key(day, scrip, seg)
     if key in _MEM:
-        return list(_MEM[key])
+        filtered = filter_expiries_for_session(_MEM[key], day)
+        if filtered:
+            return list(filtered)
+        _MEM.pop(key, None)
     for path in (_file_path(day, scrip, seg),):
         exps = _read_file(path, day)
+        exps = filter_expiries_for_session(exps or [], day)
         if exps:
             _MEM[key] = list(exps)
             return exps
     if int(scrip) == _DEFAULT_SCRIP and str(seg) == _DEFAULT_SEG:
         exps = _read_file(_legacy_file_path(day), day)
+        exps = filter_expiries_for_session(exps or [], day)
         if exps:
             _MEM[key] = list(exps)
             return exps
@@ -69,7 +85,10 @@ def store_expirylist(
 ) -> None:
     day = str(session_day or ist_session_day())
     key = _cache_key(day, scrip, seg)
-    exps = list(expiries or [])
+    exps = filter_expiries_for_session(list(expiries or []), day)
+    if not exps:
+        _MEM.pop(key, None)
+        return
     _MEM[key] = exps
     payload = {"day": day, "scrip": int(scrip), "seg": str(seg), "expiries": exps, "saved_wall": time.time()}
     path_obj = Path(_file_path(day, scrip, seg))
@@ -110,9 +129,10 @@ def fetch_expirylist_sync(
         raise RuntimeError("Dhan expirylist rate limited (429)")
     if int(status) != 200:
         raise RuntimeError(f"Dhan expirylist HTTP {status}")
-    exps = list((body or {}).get("data") or [])
+    day = str(session_day or ist_session_day())
+    exps = filter_expiries_for_session(list((body or {}).get("data") or []), day)
     if exps:
-        store_expirylist(exps, scrip=scrip, seg=seg, session_day=session_day)
+        store_expirylist(exps, scrip=scrip, seg=seg, session_day=day)
         from analyst.dhan_cross_process_pace_8510 import note_dhan_request_success
 
         note_dhan_request_success("optionchain")

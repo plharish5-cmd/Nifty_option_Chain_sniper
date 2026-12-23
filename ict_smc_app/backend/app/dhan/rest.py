@@ -145,7 +145,13 @@ class DhanREST:
         self.token_ok: Optional[bool] = None
         self.last_error = ""
         self.calls = 0
+        self._optionchain_lock: Optional[asyncio.Lock] = None
         self._load_usage()
+
+    def _optionchain_call_lock(self) -> asyncio.Lock:
+        if self._optionchain_lock is None:
+            self._optionchain_lock = asyncio.Lock()
+        return self._optionchain_lock
 
     # ── daily call counter (Dhan's limits are per ACCOUNT: every app on your token shares them) ─────────
     def _load_usage(self) -> None:
@@ -215,70 +221,76 @@ class DhanREST:
                     retries: int = 3, extra_headers: Optional[Dict[str, str]] = None) -> Any:
         url = f"{config.base_url()}{path}"
         b = self.buckets[bucket]
-        for attempt in range(retries + 1):
-            await b.wait()
-            try:
-                h = self.headers()
-                if extra_headers:
-                    h.update(extra_headers)
-                self.calls += 1
-                self._count(bucket)
-                pace_bucket = pace_gap = None
-                if any(x in path for x in ("optionchain", "marketfeed", "charts/intraday")):
-                    pace_bucket, pace_gap = _pace_bucket_for_path(path)
-                if pace_bucket:
-                    try:
-                        from analyst.dhan_cross_process_pace_8510 import paced_dhan_request_async
+        pace_bucket = pace_gap = None
+        if any(x in path for x in ("optionchain", "marketfeed", "charts/intraday")):
+            pace_bucket, pace_gap = _pace_bucket_for_path(path)
 
-                        async with paced_dhan_request_async(pace_bucket, pace_gap):
-                            r = await self.client.request(method, url, json=body, headers=h)
-                    except Exception as exc:
-                        _warn_analyst_once("dhan_cross_process_pace_8510.paced_dhan_request_async", exc)
-                        r = await self.client.request(method, url, json=body, headers=h)
-                else:
-                    r = await self.client.request(method, url, json=body, headers=h)
-                if r.status_code == 429 and pace_bucket:
-                    _note_dhan_rate_limited(pace_bucket)
-            except (httpx.TransportError, httpx.TimeoutException) as e:
-                self.last_error = f"{path}: network {type(e).__name__}"
-                if attempt == retries:
-                    raise DhanError(self.last_error) from None
-                await asyncio.sleep(1.5 * (attempt + 1))
-                continue
-            if r.status_code == 200:
+        async def _attempt_loop() -> Any:
+            for attempt in range(retries + 1):
+                await b.wait()
                 try:
-                    data = r.json()
-                except ValueError:
-                    raise DhanError(f"{path}: non-JSON reply {r.text[:120]!r}") from None
-                if isinstance(data, dict) and data.get("status") == "failure":
-                    err = self._classify(400, r.text)
-                    self.last_error = str(err)
+                    h = self.headers()
+                    if extra_headers:
+                        h.update(extra_headers)
+                    self.calls += 1
+                    self._count(bucket)
+                    if pace_bucket:
+                        try:
+                            from analyst.dhan_cross_process_pace_8510 import paced_dhan_request_async
+
+                            async with paced_dhan_request_async(pace_bucket, pace_gap):
+                                r = await self.client.request(method, url, json=body, headers=h)
+                        except Exception as exc:
+                            _warn_analyst_once("dhan_cross_process_pace_8510.paced_dhan_request_async", exc)
+                            if pace_bucket == "optionchain":
+                                raise DhanError(
+                                    f"{path}: cross-process optionchain pace unavailable"
+                                ) from exc
+                            r = await self.client.request(method, url, json=body, headers=h)
+                    else:
+                        r = await self.client.request(method, url, json=body, headers=h)
+                    if r.status_code == 429 and pace_bucket:
+                        _note_dhan_rate_limited(pace_bucket)
+                except (httpx.TransportError, httpx.TimeoutException) as e:
+                    self.last_error = f"{path}: network {type(e).__name__}"
+                    if attempt == retries:
+                        raise DhanError(self.last_error) from None
+                    await asyncio.sleep(1.5 * (attempt + 1))
+                    continue
+                if r.status_code == 200:
+                    try:
+                        data = r.json()
+                    except ValueError:
+                        raise DhanError(f"{path}: non-JSON reply {r.text[:120]!r}") from None
+                    if isinstance(data, dict) and data.get("status") == "failure":
+                        err = self._classify(400, r.text)
+                        self.last_error = str(err)
+                        raise err
+                    b.forgive()
+                    self.token_ok = True
+                    if pace_bucket:
+                        _note_dhan_request_success(pace_bucket)
+                    return data
+                err = self._classify(r.status_code, r.text)
+                self.last_error = f"{path}: {err}"
+                if isinstance(err, RateLimited):
+                    self.usage_d["rate_limited"] = self.usage_d.get("rate_limited", 0) + 1
+                    b.punish()
+                    ceiling = float(config.rule("data", "ratelimit_retry_ceiling_s", 8.0))
+                    if attempt >= retries or b.penalty >= ceiling:
+                        raise err
+                    continue
+                if isinstance(err, TokenError):
+                    self.token_ok = False
+                if isinstance(err, (TokenError, NotEntitled, BadRequest)) or attempt == retries:
                     raise err
-                b.forgive()
-                self.token_ok = True
-                if pace_bucket:
-                    _note_dhan_request_success(pace_bucket)
-                return data
-            err = self._classify(r.status_code, r.text)
-            self.last_error = f"{path}: {err}"
-            if isinstance(err, RateLimited):
-                self.usage_d["rate_limited"] = self.usage_d.get("rate_limited", 0) + 1
-                b.punish()
-                # Retry in place ONLY while the bucket is still lightly backed off. b.wait() sleeps
-                # gap + penalty BEFORE each attempt, so once punish() has saturated the penalty at 60 s a
-                # 4-attempt retry blocks the caller inside ONE call for ~4 minutes and writes no snapshot —
-                # that is what tore 24-30 min holes in the chain-snapshot series. Past the ceiling, raise and
-                # let the caller's own poll loop set the cadence; the bucket still spaces the next call.
-                ceiling = float(config.rule("data", "ratelimit_retry_ceiling_s", 8.0))
-                if attempt >= retries or b.penalty >= ceiling:
-                    raise err
-                continue
-            if isinstance(err, TokenError):
-                self.token_ok = False
-            if isinstance(err, (TokenError, NotEntitled, BadRequest)) or attempt == retries:
-                raise err
-            await asyncio.sleep(1.5 * (attempt + 1))              # 5xx: short retry
-        raise DhanError(f"{path}: gave up")
+                await asyncio.sleep(1.5 * (attempt + 1))
+            raise DhanError(f"{path}: gave up")
+
+        if pace_bucket == "optionchain":
+            async with self._optionchain_call_lock():
+                return await _attempt_loop()
+        return await _attempt_loop()
 
     # ── data endpoints ────────────────────────────────────────────────────
     async def intraday(self, security_id: str, frm: datetime, to: datetime, interval: str = "1",
@@ -305,11 +317,16 @@ class DhanREST:
         except Exception as exc:
             _warn_analyst_once("dhan_expirylist_cache_8510.read", exc)
         d = await self._call("POST", "/optionchain/expirylist", "chain", {"UnderlyingScrip": scrip, "UnderlyingSeg": seg})
-        exps = list(d.get("data") or [])
-        try:
-            from analyst.dhan_expirylist_cache_8510 import ist_session_day, store_expirylist
+        from analyst.dhan_expirylist_cache_8510 import (
+            filter_expiries_for_session,
+            ist_session_day,
+            store_expirylist,
+        )
 
-            store_expirylist(exps, scrip=scrip, seg=seg, session_day=day or ist_session_day())
+        sess = day or ist_session_day()
+        exps = filter_expiries_for_session(list(d.get("data") or []), sess)
+        try:
+            store_expirylist(exps, scrip=scrip, seg=seg, session_day=sess)
         except Exception as exc:
             _warn_analyst_once("dhan_expirylist_cache_8510.write", exc)
         return exps
