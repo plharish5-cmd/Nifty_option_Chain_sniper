@@ -61,3 +61,25 @@ def test_store_skips_cache_when_only_expired_dates(tmp_path, monkeypatch):
     assert get_cached_expirylist(session_day="2026-12-23") is None
     assert not (tmp_path / "expirylist_2026-12-23_13_IDX_I.json").exists()
 
+
+def test_optionchain_400_puts_expiry_in_cooldown(tmp_path, monkeypatch):
+    monkeypatch.setenv("DHAN_PACE_DIR", str(tmp_path))
+    clear_expirylist_cache_for_tests()
+    from analyst.dhan_cross_process_pace_8510 import reset_pace_state_for_tests
+
+    reset_pace_state_for_tests()
+    from analyst.dhan_expirylist_cache_8510 import (
+        fetch_optionchain_sync,
+        mark_optionchain_expiry_bad,
+        optionchain_expiry_in_cooldown,
+    )
+
+    mark_optionchain_expiry_bad("2026-12-22", cooldown_sec=30.0)
+    assert optionchain_expiry_in_cooldown("2026-12-22")
+
+    def _post_bad():
+        return 400, {}
+
+    with pytest.raises(RuntimeError, match="cooldown"):
+        fetch_optionchain_sync(_post_bad, expiry="2026-12-22")
+

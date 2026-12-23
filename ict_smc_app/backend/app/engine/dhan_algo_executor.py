@@ -632,7 +632,11 @@ class DhanAlgoExecutor:
         if token and client_id:
             try:
                 headers = {"access-token": token, "client-id": client_id, "Content-Type": "application/json"}
-                from analyst.dhan_expirylist_cache_8510 import fetch_expirylist_sync, fetch_optionchain_sync
+                from analyst.dhan_expirylist_cache_8510 import (
+                    fetch_expirylist_sync,
+                    fetch_optionchain_sync,
+                    optionchain_expiry_in_cooldown,
+                )
 
                 with httpx.Client(timeout=4.0) as client:
                     def _post_expiry() -> tuple:
@@ -648,13 +652,18 @@ class DhanAlgoExecutor:
                         return int(r_exp.status_code), body if isinstance(body, dict) else {}
 
                     exp_list = fetch_expirylist_sync(_post_expiry)
-                    if exp_list:
-                        active_exp = exp_list[0]
+                    for active_exp in exp_list or []:
+                        if optionchain_expiry_in_cooldown(active_exp):
+                            continue
 
-                        def _post_chain() -> tuple:
+                        def _post_chain(expiry: str = active_exp) -> tuple:
                             r_oc = client.post(
                                 f"{self._dhan_base_url}/optionchain",
-                                json={"UnderlyingScrip": 13, "UnderlyingSeg": "IDX_I", "Expiry": active_exp},
+                                json={
+                                    "UnderlyingScrip": 13,
+                                    "UnderlyingSeg": "IDX_I",
+                                    "Expiry": expiry,
+                                },
                                 headers=headers,
                             )
                             try:
@@ -663,7 +672,10 @@ class DhanAlgoExecutor:
                                 body = {}
                             return int(r_oc.status_code), body if isinstance(body, dict) else {}
 
-                        oc_resp = fetch_optionchain_sync(_post_chain)
+                        try:
+                            oc_resp = fetch_optionchain_sync(_post_chain, expiry=active_exp)
+                        except RuntimeError:
+                            continue
                         data = oc_resp.get("data") if isinstance(oc_resp.get("data"), dict) else oc_resp
                         oc = (data or {}).get("oc", {})
                         stk_data = oc.get(f"{strike:.6f}") or oc.get(str(int(strike)))

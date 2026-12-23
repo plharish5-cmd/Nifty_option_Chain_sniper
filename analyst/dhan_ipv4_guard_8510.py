@@ -36,6 +36,10 @@ _sync_client: Optional[httpx.Client] = None
 _sync_lock = threading.Lock()
 
 
+def _client_is_closed(client: Any) -> bool:
+    return bool(getattr(client, "is_closed", False))
+
+
 def dhan_ipv4_timeout(
     *,
     connect: float = 5.0,
@@ -77,7 +81,7 @@ def get_pooled_ipv4_async_client() -> httpx.AsyncClient:
     loop = asyncio.get_running_loop()
     with _async_registry_lock:
         client = _async_clients.get(loop)
-        if client is None or client.is_closed:
+        if client is None or _client_is_closed(client):
             client = _new_pooled_async_client()
             _async_clients[loop] = client
         return client
@@ -91,7 +95,7 @@ def reset_pooled_ipv4_async_client() -> None:
         return
     with _async_registry_lock:
         client = _async_clients.pop(loop, None)
-    if client is None or client.is_closed:
+    if client is None or _client_is_closed(client):
         return
 
     async def _close() -> None:
@@ -110,7 +114,7 @@ def get_pooled_ipv4_sync_client(*, read_timeout: float = 15.0) -> httpx.Client:
     """Process-wide reusable IPv4 sync client (keep-alive)."""
     global _sync_client
     with _sync_lock:
-        if _sync_client is None or _sync_client.is_closed:
+        if _sync_client is None or _client_is_closed(_sync_client):
             _sync_client = _new_pooled_sync_client(read_timeout=read_timeout)
         return _sync_client
 
@@ -120,7 +124,7 @@ def reset_pooled_ipv4_sync_client() -> None:
     with _sync_lock:
         client = _sync_client
         _sync_client = None
-    if client is not None and not client.is_closed:
+    if client is not None and not _client_is_closed(client):
         try:
             client.close()
         except Exception:
@@ -134,7 +138,7 @@ def reset_pooled_clients_for_tests() -> None:
         loops_clients = list(_async_clients.items())
         _async_clients.clear()
     for loop, client in loops_clients:
-        if client is None or client.is_closed:
+        if client is None or _client_is_closed(client):
             continue
         try:
             if loop.is_running():
@@ -146,7 +150,7 @@ def reset_pooled_clients_for_tests() -> None:
     with _sync_lock:
         client = _sync_client
         _sync_client = None
-    if client is not None and not client.is_closed:
+    if client is not None and not _client_is_closed(client):
         try:
             client.close()
         except Exception:

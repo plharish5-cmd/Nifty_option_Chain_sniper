@@ -68,8 +68,11 @@ def test_connect_timeout_triggers_sync_pool_reset_like_oi_engine():
     first = get_pooled_ipv4_sync_client()
     first_id = id(first)
     try:
-        raise httpx.ConnectTimeout("simulated")
-    except httpx.TransportError:
-        reset_pooled_ipv4_sync_client()
-    second = get_pooled_ipv4_sync_client()
-    assert id(second) != first_id
+        try:
+            raise httpx.ConnectTimeout("simulated")
+        except httpx.TransportError:
+            reset_pooled_ipv4_sync_client()
+        second = get_pooled_ipv4_sync_client()
+        assert id(second) != first_id
+    finally:
+        reset_pooled_clients_for_tests()
