@@ -8954,7 +8954,9 @@ class QuantTerminalBackend:
                 # Stray cleanup every tick (EOD, off-hours, expired contract).
                 try:
                     now_ist = datetime.now(IST)
-                    closed = await asyncio.to_thread(self.check_open_position_cleanup, now_ist)
+                    # Run on the desk loop (not a worker thread) so EOD closes use
+                    # create_task here and are not queued behind optionchain to_thread work.
+                    closed = self.check_open_position_cleanup(now_ist)
                     if closed:
                         log.info("[POSITION CLEANUP] closed %d open position(s)", len(closed))
                 except Exception as exc:
