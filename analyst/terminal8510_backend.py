@@ -820,6 +820,32 @@ def uses_fixed_spot_or_option_exit(strategy_id: Any) -> bool:
     return str(strategy_id or "").upper().startswith(FIXED_SPOT_OR_OPTION_EXIT_PREFIXES)
 
 
+def _fixed_exit_eod_square_off_hm(backend: Any, strategy_id: Any) -> str:
+    """IST HH:MM for EOD square-off on fixed-exit lanes (per-lane overrides)."""
+    sid = str(strategy_id or "").upper()
+    if sid.startswith("EMA8_PROTOTYPE_1HR"):
+        return str(
+            (backend.scanner_cfg.get("ema8_prototype_1hr") or {}).get("square_off_time")
+            or backend.cfg.get("eod_square_off_time", "15:20")
+        ).strip()[:5]
+    if sid.startswith("EMA8_PROTOTYPE") and not sid.startswith("EMA8_PROTOTYPE_1HR"):
+        return str(
+            (backend.scanner_cfg.get("ema8_prototype") or {}).get("square_off_time")
+            or backend.cfg.get("eod_square_off_time", "15:20")
+        ).strip()[:5]
+    return str(backend.cfg.get("eod_square_off_time", "15:20")).strip()[:5]
+
+
+def fixed_exit_eod_square_off_reason(backend: Any, pos: Dict[str, Any], now_dt: datetime) -> Optional[str]:
+    """EOD close reason for fixed-exit lanes; does not require live spot."""
+    if not uses_fixed_spot_or_option_exit(pos.get("strategy_id")):
+        return None
+    hm = _fixed_exit_eod_square_off_hm(backend, pos.get("strategy_id"))
+    if now_dt.strftime("%H:%M") >= hm:
+        return f"EOD_SQUARE_OFF_{hm}"
+    return None
+
+
 def synthesize_option_premium_from_spot(
     entry_spot: float,
     exit_spot: float,
@@ -4696,14 +4722,7 @@ class QuantTerminalBackend:
                     reason,
                     res.get("error") or res.get("rejection_reason") or res,
                 )
-        try:
-            loop = asyncio.get_running_loop()
-            loop.create_task(self.recover_paper_exit_pending_positions())
-        except RuntimeError:
-            try:
-                asyncio.run(self.recover_paper_exit_pending_positions())
-            except Exception as exc:
-                log.debug("EOD paper exit recovery sync: %s", exc)
+        self._schedule_background_coroutine(self.recover_paper_exit_pending_positions())
         return closed_positions
 
     def check_eod_square_off(self, dt: Optional[datetime] = None) -> List[Dict[str, Any]]:
@@ -8922,6 +8941,7 @@ class QuantTerminalBackend:
     async def start_strategy_scanner_loop(self) -> None:
         """Live scanner: 4 core on closed 15m; Ribbon on closed 1m; PA @ S/R armed on 15m, break on spot."""
         self.scanner_running = True
+        self._desk_async_loop = asyncio.get_running_loop()
         interval = float(self.scanner_cfg.get("scan_interval_seconds", 3))
         log.info(
             "🚀 Live Scanner started (%.1fs) — 4-core@15m · 8EMA Prototype paper · Ribbon@1m · PA/S/R · Party-Switch: %s",
@@ -9369,7 +9389,11 @@ class QuantTerminalBackend:
                 # 3. Check Real-Time Exit Conditions
                 should_close = False
                 exit_reason = ""
-                if is_proto_pos and spot_idx > 0:
+                eod_only = fixed_exit_eod_square_off_reason(self, p, now_dt)
+                if eod_only:
+                    should_close = True
+                    exit_reason = eod_only
+                if is_proto_pos and spot_idx > 0 and not should_close:
                     spot_ent = float(p.get("spot_entry") or 0.0)
                     spot_tgt = float(p.get("spot_target_level") or 0.0)
                     spot_sl = float(p.get("spot_stop_level") or 0.0)
@@ -9871,6 +9895,32 @@ class QuantTerminalBackend:
 
         return [enrich_position_execution_fields(dict(p)) for p in positions]
 
+    def _position_close_lock(self, pos_id: str) -> asyncio.Lock:
+        """Per-position lock bound to the running event loop (not shared across loops)."""
+        loop = asyncio.get_running_loop()
+        by_loop = self.__dict__.setdefault("_position_close_locks_by_loop", {})
+        per_pos = by_loop.get(pos_id)
+        if not isinstance(per_pos, dict):
+            per_pos = {}
+            by_loop[pos_id] = per_pos
+        lid = id(loop)
+        lock = per_pos.get(lid)
+        if lock is None:
+            lock = asyncio.Lock()
+            per_pos[lid] = lock
+        return lock
+
+    def _schedule_background_coroutine(self, coro: Any) -> Any:
+        """Run coroutine on the desk loop from sync code or worker threads."""
+        try:
+            loop = asyncio.get_running_loop()
+            return loop.create_task(coro)
+        except RuntimeError:
+            desk = getattr(self, "_desk_async_loop", None)
+            if desk is not None and desk.is_running():
+                return asyncio.run_coroutine_threadsafe(coro, desk)
+            return asyncio.run(coro)
+
     def _spawn_close(self, pos: Dict[str, Any], reason: str, spot_exit: Optional[float]) -> None:
         """Start one close per position and keep its handle.
 
@@ -9885,22 +9935,34 @@ class QuantTerminalBackend:
         running = tasks.get(pos_id)
         if running is not None and not running.done():
             return
+        coro = self._close_position_with_broker(pos, reason, spot_exit=spot_exit)
         try:
             loop = asyncio.get_running_loop()
+            task = loop.create_task(coro)
         except RuntimeError:
-            asyncio.run(self._close_position_with_broker(pos, reason, spot_exit=spot_exit))
-            return
-        task = loop.create_task(self._close_position_with_broker(pos, reason, spot_exit=spot_exit))
+            desk = getattr(self, "_desk_async_loop", None)
+            if desk is not None and desk.is_running():
+                task = asyncio.run_coroutine_threadsafe(coro, desk)
+            else:
+                asyncio.run(coro)
+                return
         tasks[pos_id] = task
 
-        def _done(t: "asyncio.Task", _pid: str = pos_id) -> None:
+        def _done(t: Any, _pid: str = pos_id) -> None:
             tasks.pop(_pid, None)
-            if t.cancelled():
+            exc = None
+            if hasattr(t, "exception"):
+                try:
+                    exc = t.exception()
+                except Exception:
+                    exc = None
+            if getattr(t, "cancelled", lambda: False)():
                 log.error("Close task for %s was cancelled; it will be retried", _pid)
-            elif t.exception() is not None:
-                log.error("Close task for %s failed; it will be retried", _pid, exc_info=t.exception())
+            elif exc is not None:
+                log.error("Close task for %s failed; it will be retried", _pid, exc_info=exc)
 
-        task.add_done_callback(_done)
+        if hasattr(task, "add_done_callback"):
+            task.add_done_callback(_done)
 
     # ── UNIFIED POSITION CLOSE WITH BROKER (PHASE 1) ─────────────────────────
     async def _check_broker_sl_fills(self) -> None:
@@ -9977,9 +10039,7 @@ class QuantTerminalBackend:
         if not pos_id:
             return {"ok": False, "error": "Missing position_id"}
 
-        if not hasattr(self, "_position_close_locks"):
-            self._position_close_locks = {}
-        lock = self._position_close_locks.setdefault(pos_id, asyncio.Lock())
+        lock = self._position_close_lock(pos_id)
 
         async with lock:
             with sqlite3.connect(self.ledger_db) as conn:
@@ -11999,11 +12059,7 @@ class QuantTerminalBackend:
                 msg = "Super Trail disabled. Position locked at current levels."
 
             elif action == "EXIT_TRAILING_TARGET":
-                try:
-                    loop = asyncio.get_running_loop()
-                    loop.create_task(self._close_position_with_broker(dict(pos), "MANUAL_TRAILING_EXIT", spot_exit=exit_spot))
-                except RuntimeError:
-                    asyncio.run(self._close_position_with_broker(dict(pos), "MANUAL_TRAILING_EXIT", spot_exit=exit_spot))
+                self._spawn_close(dict(pos), "MANUAL_TRAILING_EXIT", exit_spot)
                 msg = f"Trailing target exit initiated for {position_id}"
 
             elif action == "WIDEN_TARGET":
@@ -12015,11 +12071,7 @@ class QuantTerminalBackend:
 
             elif action in ("CLOSE", "SQUARE_OFF"):
                 ex_reason = reason or "MANUAL_CLOSE"
-                try:
-                    loop = asyncio.get_running_loop()
-                    loop.create_task(self._close_position_with_broker(dict(pos), ex_reason, spot_exit=exit_spot))
-                except RuntimeError:
-                    asyncio.run(self._close_position_with_broker(dict(pos), ex_reason, spot_exit=exit_spot))
+                self._spawn_close(dict(pos), ex_reason, exit_spot)
                 msg = f"Square-off initiated for {position_id} ({ex_reason})"
 
             else:
