@@ -2891,6 +2891,17 @@ class QuantTerminalBackend:
             headers_provider=self.broker._headers,
         )
         self.dhan_oi.auth_failure_handler = self._dhan_oi_auth_failure
+        try:
+            from analyst.pece_momentum_8510 import bind_pece_momentum_tracker
+
+            lm_cfg = dict(
+                ((self.cfg.get("scanner") or {}).get("local_pece_momentum") or {})
+            )
+            self.local_pece_momentum = bind_pece_momentum_tracker(lm_cfg)
+            self.dhan_oi.pece_momentum_hook = self.local_pece_momentum.ingest_snapshot
+        except Exception as exc:
+            log.debug("local_pece_momentum disabled: %s", exc)
+            self.local_pece_momentum = None
         self.writer_flow = self.dhan_oi
         self.oi_scraper = self.dhan_oi
         self._archive_lock = threading.Lock()
@@ -6296,6 +6307,12 @@ class QuantTerminalBackend:
         payload["desk8600_board"] = await asyncio.to_thread(self.desk8600_board)
         payload["desk8600_ticket_lane"] = await asyncio.to_thread(self.desk8600_ticket_lane_status)
         payload["desk8600_link"] = await asyncio.to_thread(self.desk8600_link)
+        try:
+            pece = getattr(self, "local_pece_momentum", None)
+            if pece is not None:
+                payload["local_pece_momentum"] = pece.public_dict()
+        except Exception:
+            payload["local_pece_momentum"] = {"source": "8510 Local OI", "mode": "log_only", "blocked": False}
         self.cached_telemetry = payload
         self._telemetry_last_refresh_mono = time.monotonic()
         return payload
@@ -9185,6 +9202,11 @@ class QuantTerminalBackend:
                     "analyst.desk_scope_8510", fromlist=["enabled_equity_lane_labels"]
                 ).enabled_equity_lane_labels(self.scanner_cfg),
             },
+            "local_pece_momentum": (
+                self.local_pece_momentum.public_dict()
+                if getattr(self, "local_pece_momentum", None) is not None
+                else None
+            ),
         }
 
     # ── FUNDS & PAPER WALLET MANAGEMENT ──────────────────────────────────────

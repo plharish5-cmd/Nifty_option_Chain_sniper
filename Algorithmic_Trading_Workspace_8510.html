@@ -1679,6 +1679,11 @@ input[type=checkbox],input[type=radio] { min-width:14px; min-height:14px; }
                 <span class="ribbon-label">DHAN OI PCR:</span>
                 <span class="ribbon-val" id="ribbonPcr">--</span>
             </div>
+            <div class="ribbon-item" id="localPeceRibbonWrap" title="8510 Local OI — PE-CE flow from Dhan option-chain polls (log only)">
+                <span class="ribbon-label">8510 PE-CE:</span>
+                <span class="ribbon-val" id="localPeceRibbonState">—</span>
+                <span class="ribbon-val" id="localPeceRibbon5m" style="font-size:11px; color:#94a3b8; margin-left:4px;">5m —</span>
+            </div>
             <div class="ribbon-item">
                 <span class="ribbon-label">PORT 8510 STATUS:</span>
                 <span class="ribbon-val" id="ribbonStatus" style="color:var(--emerald);">● ONLINE</span>
@@ -2155,6 +2160,16 @@ input[type=checkbox],input[type=radio] { min-width:14px; min-height:14px; }
                 </div>
             <label><input type="checkbox" id="dhanAutoCollapse" checked> Collapse after successful Connect</label></div></div>
 
+            <div id="localPeceMomentumCard" class="card" style="border:1px solid #6366f1; background:rgba(99, 102, 241, 0.06); margin-bottom:10px; padding:10px 14px; font-size:12px; font-family:var(--font-mono); display:flex; flex-wrap:wrap; gap:12px; align-items:center;">
+                <span style="font-weight:700; color:#a5b4fc;">8510 Local OI</span>
+                <span id="localPeceSource" style="color:#94a3b8;">PE-CE flow · slope · streak · log only</span>
+                <span>Age: <b id="localPeceAge">—</b>s</span>
+                <span>5m Δ: <b id="localPece5m">—</b>L</span>
+                <span>Streak: <b id="localPeceStreak">—</b></span>
+                <span>PE 5m: <b id="localPecePe5m">—</b>L</span>
+                <span>Fut OI Day: <b id="localPeceFut">—</b></span>
+                <span id="localPeceStateBadge" style="padding:2px 8px; border-radius:8px; background:rgba(148,163,184,0.15); color:#e2e8f0;">NEUTRAL</span>
+            </div>
             <div id="tab1DhanOICard" class="card" style="border:1px solid #38bdf8; background:rgba(56, 189, 248, 0.03);">
                 <div style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:10px; border-bottom:1px solid var(--border-subtle); padding-bottom:10px; margin-bottom:14px;">
                     <div>
@@ -6100,6 +6115,9 @@ input[type=checkbox],input[type=radio] { min-width:14px; min-height:14px; }
                 if (data.institutional_pe_ce || data.dhan_oi_pe_ce) {
                     updateDhanOIMetricsUI(data.institutional_pe_ce || data.dhan_oi_pe_ce);
                 }
+                if (data.local_pece_momentum) {
+                    updateLocalPeceMomentumUI(data.local_pece_momentum);
+                }
 
             } catch (err) {
                 console.debug("Polling error:", err);
@@ -9154,6 +9172,31 @@ input[type=checkbox],input[type=radio] { min-width:14px; min-height:14px; }
                 blockedEl.textContent = syn.blocked_label;
                 blockedEl.style.color = syn.blocked_label.includes("BLOCK") ? "var(--crimson)" : "var(--text-dim)";
             }
+        }
+
+        function updateLocalPeceMomentumUI(m) {
+            if (!m || typeof m !== "object") return;
+            const fmt = (v) => (v === null || v === undefined || Number.isNaN(Number(v)) ? "—" : Number(v).toFixed(2));
+            const state = String(m.state || "NEUTRAL");
+            const neg = Number(m.neg_streak_polls || 0);
+            const pos = Number(m.pos_streak_polls || 0);
+            const streak = neg > 0 ? `−${neg}` : pos > 0 ? `+${pos}` : "0";
+            const badge = document.getElementById("localPeceStateBadge");
+            if (badge) {
+                badge.textContent = state;
+                const bear = state.indexOf("BEAR") >= 0;
+                const bull = state.indexOf("BULL") >= 0;
+                badge.style.background = bear ? "rgba(248,113,113,0.2)" : bull ? "rgba(52,211,153,0.2)" : "rgba(148,163,184,0.15)";
+                badge.style.color = bear ? "#fca5a5" : bull ? "#6ee7b7" : "#e2e8f0";
+            }
+            const set = (id, text) => { const el = document.getElementById(id); if (el) el.textContent = text; };
+            set("localPeceAge", m.age_seconds != null ? fmt(m.age_seconds) : "—");
+            set("localPece5m", fmt(m.pe_ce_5m_sum));
+            set("localPeceStreak", streak);
+            set("localPecePe5m", fmt(m.put_5m_sum));
+            set("localPeceFut", fmt(m.fut_oi_day));
+            set("localPeceRibbonState", state.replace(/_/g, " "));
+            set("localPeceRibbon5m", `5m ${fmt(m.pe_ce_5m_sum)}L`);
         }
 
         async function updateDhanOIMetricsUI() { return fetchDhanOISnapshot(); }

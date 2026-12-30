@@ -72,7 +72,16 @@ def record(backend, sig, stage, reason, *, lane=None, state=None):
     try:
         cfg = getattr(backend, 'scanner_cfg', {}) or {}
         settings = {k: v for k, v in cfg.items() if not isinstance(v, (dict, list))}
-        for key in ('ema8_prototype', 'reversal', 'mj_sir', 'desk_scope_8510', 'oi_3m_feature', 'desk8600_board', 'desk8600_lane_gating'):
+        for key in (
+            'ema8_prototype',
+            'reversal',
+            'mj_sir',
+            'desk_scope_8510',
+            'oi_3m_feature',
+            'desk8600_board',
+            'desk8600_lane_gating',
+            'local_pece_momentum',
+        ):
             if key in cfg:
                 settings[key] = cfg[key]
         row = state or {}
@@ -84,6 +93,16 @@ def record(backend, sig, stage, reason, *, lane=None, state=None):
                          'kill_switch_active': bool(getattr(backend, 'kill_switch_active', False)),
                          'directional_bias': getattr(backend, 'directional_bias', None),
                          'lane_lock': getattr(getattr(backend, '_ema_lane_lock', None), 'holder', None)})
+        try:
+            pece = getattr(backend, 'local_pece_momentum', None)
+            if pece is not None:
+                context['local_pece_momentum'] = pece.public_dict()
+            elif isinstance(getattr(backend, 'cached_telemetry', None), dict):
+                lm = backend.cached_telemetry.get('local_pece_momentum')
+                if isinstance(lm, dict):
+                    context['local_pece_momentum'] = lm
+        except Exception:
+            pass
         from analyst.audit_settings_compact_8510 import compact_selected_settings, settings_fingerprint
 
         compact_selected_settings(backend, context, safe_settings, stage=str(stage))

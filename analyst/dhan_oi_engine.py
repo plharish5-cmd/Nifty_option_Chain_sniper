@@ -129,6 +129,12 @@ class DhanOIEngine:
                 with self.connect() as conn:
                     conn.execute('INSERT OR REPLACE INTO dhan_oi_snapshots VALUES(?,?,?)',(now,expiry,json.dumps(result,allow_nan=False)))
                 self._snapshot=result
+                hook=getattr(self,'pece_momentum_hook',None)
+                if callable(hook):
+                    try:
+                        hook(result)
+                    except Exception:
+                        logging.getLogger(__name__).debug('pece_momentum ingest failed', exc_info=True)
             except Exception as ex:
                 # Retain the original observation for display, but never its directional vote after a failure.
                 self._snapshot={**self._snapshot,'status':'STALE' if self._snapshot.get('timestamp') else 'FAILED',
