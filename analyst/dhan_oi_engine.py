@@ -26,11 +26,16 @@ def empty_bias(reason='No Dhan OI observation',status='FAILED'):
         timestamp_basis='API_RECEIPT',available=False,reason=reason,expiry=None)
 
 
-def classify_chain(response,expiry,observed_at):
+def classify_chain(response,expiry,observed_at,strikes_each_side=None):
     if not isinstance(response,dict) or response.get('status') not in ('success',None):
         return empty_bias('Dhan option-chain response failed')
     data=response.get('data',{});oc=data.get('oc') if isinstance(data,dict) else None
     if not isinstance(oc,dict) or not oc:return empty_bias('No option-chain strikes')
+    try:
+        from analyst.pece_chain_aggregate_8510 import aggregate_pece_chain_fields
+        pece_agg=aggregate_pece_chain_fields(oc,strikes_each_side=strikes_each_side,data=data)
+    except Exception:
+        pece_agg={}
     totals={'ce':0.0,'pe':0.0};changes={'ce':0.0,'pe':0.0}
     for strike,legs in oc.items():
         if not isinstance(legs,dict):return empty_bias('Malformed strike')
@@ -44,14 +49,24 @@ def classify_chain(response,expiry,observed_at):
     ce,pe=totals['ce'],totals['pe'];dc,dp=changes['ce'],changes['pe']
     if ce<=0 or pe<=0 or not all(math.isfinite(v) for v in (ce,pe,dc,dp)):return empty_bias('Non-positive or invalid aggregate OI')
     bias='BULLISH' if pe>ce and dp>dc else 'BEARISH' if ce>pe and dc>dp else 'MIXED'
-    return dict(total_oi_ce=ce,total_oi_pe=pe,oi_change_ce=dc,oi_change_pe=dp,
+    out=dict(total_oi_ce=ce,total_oi_pe=pe,oi_change_ce=dc,oi_change_pe=dp,
         pcr_total_oi=pe/ce,pcr_oi_change=dp/dc if dc>0 and dp>=0 else None,
         pcr_oi_change_note='Undefined when CE change is non-positive or PE change negative',
         ce_pe_oi_diff=ce-pe,bias=bias,source='DHAN_API',status='OK',available=True,
         timestamp=datetime.fromtimestamp(observed_at,IST).isoformat(),timestamp_epoch=observed_at,
         timestamp_basis='API_RECEIPT',expiry=expiry,underlying_security_id=13,
         exchange_segment='IDX_I',strike_count=len(oc),reason='',
-        interpretation='OI positioning heuristic; does not identify buyer/seller initiation')
+        interpretation='OI positioning heuristic; does not identify buyer/seller initiation',
+        lot_size=65,quantity_basis='raw_contracts',strikes_each_side=strikes_each_side)
+    if pece_agg:
+        out['oi_pcr']=pece_agg.get('oi_pcr')
+        out['vol_pcr']=pece_agg.get('vol_pcr')
+        out['put_oi_chg_day_raw']=pece_agg.get('put_oi_chg_day_raw')
+        out['call_oi_chg_day_raw']=pece_agg.get('call_oi_chg_day_raw')
+        out['pe_ce_day_raw']=pece_agg.get('pe_ce_day_raw')
+        out['total_vol_ce_raw']=pece_agg.get('total_vol_ce_raw')
+        out['total_vol_pe_raw']=pece_agg.get('total_vol_pe_raw')
+    return out
 
 
 class DhanOIEngine:
@@ -124,7 +139,8 @@ class DhanOIEngine:
                 if callback:
                     try:callback(raw_chain,expiry,time.time())
                     except Exception:logging.getLogger(__name__).exception('Chain recorder enqueue failed open')
-                result=classify_chain(raw_chain,expiry,now)
+                sse=self.cfg.get('strikes_each_side',None)
+                result=classify_chain(raw_chain,expiry,now,strikes_each_side=sse)
                 if result['status']!='OK':self._snapshot=result;return self.cached_snapshot(now)
                 with self.connect() as conn:
                     conn.execute('INSERT OR REPLACE INTO dhan_oi_snapshots VALUES(?,?,?)',(now,expiry,json.dumps(result,allow_nan=False)))
@@ -132,7 +148,11 @@ class DhanOIEngine:
                 hook=getattr(self,'pece_momentum_hook',None)
                 if callable(hook):
                     try:
-                        hook(result)
+                        fut_ctx=getattr(self,'_pece_fut_ctx',None)
+                        if fut_ctx:
+                            hook(result,fut_ctx=fut_ctx)
+                        else:
+                            hook(result)
                     except Exception:
                         logging.getLogger(__name__).debug('pece_momentum ingest failed', exc_info=True)
             except Exception as ex:

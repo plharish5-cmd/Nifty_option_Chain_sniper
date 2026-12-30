@@ -2160,15 +2160,31 @@ input[type=checkbox],input[type=radio] { min-width:14px; min-height:14px; }
                 </div>
             <label><input type="checkbox" id="dhanAutoCollapse" checked> Collapse after successful Connect</label></div></div>
 
-            <div id="localPeceMomentumCard" class="card" style="border:1px solid #6366f1; background:rgba(99, 102, 241, 0.06); margin-bottom:10px; padding:10px 14px; font-size:12px; font-family:var(--font-mono); display:flex; flex-wrap:wrap; gap:12px; align-items:center;">
-                <span style="font-weight:700; color:#a5b4fc;">8510 Local OI</span>
-                <span id="localPeceSource" style="color:#94a3b8;">PE-CE flow · slope · streak · log only</span>
-                <span>Age: <b id="localPeceAge">—</b>s</span>
-                <span>5m Δ: <b id="localPece5m">—</b>L</span>
-                <span>Streak: <b id="localPeceStreak">—</b></span>
-                <span>PE 5m: <b id="localPecePe5m">—</b>L</span>
-                <span>Fut OI Day: <b id="localPeceFut">—</b></span>
-                <span id="localPeceStateBadge" style="padding:2px 8px; border-radius:8px; background:rgba(148,163,184,0.15); color:#e2e8f0;">NEUTRAL</span>
+            <div id="localPeceMomentumCard" class="card" style="border:1px solid #6366f1; background:rgba(99, 102, 241, 0.06); margin-bottom:10px; padding:10px 14px; font-size:11px; font-family:var(--font-mono);">
+                <div style="display:flex; flex-wrap:wrap; gap:10px; align-items:center; margin-bottom:8px;">
+                    <span style="font-weight:700; color:#a5b4fc;">8510 Local OI</span>
+                    <span id="localPeceMode" style="color:#94a3b8;">log only</span>
+                    <span>Fut Q: <b id="localPeceFutQuad">—</b></span>
+                    <span>Opt: <b id="localPeceOptState">—</b></span>
+                    <span>BUY: <b id="localPeceBuyGate">—</b></span>
+                    <span>SELL: <b id="localPeceSellGate">—</b></span>
+                    <span>Age: <b id="localPeceAge">—</b>s</span>
+                    <span>PE 5m: <b id="localPecePe5m">—</b></span>
+                    <span>CE 5m: <b id="localPeceCe5m">—</b></span>
+                    <span>PE−CE 5m: <b id="localPece5m">—</b>L</span>
+                    <span>Slope: <b id="localPeceSlope">—</b></span>
+                    <span>CUSUM: <b id="localPeceCusum">—</b></span>
+                    <span>OI PCR: <b id="localPeceOipcr">—</b></span>
+                    <span>Vol PCR: <b id="localPeceVolpcr">—</b></span>
+                    <span>Fut OI Day: <b id="localPeceFut">—</b></span>
+                    <span id="localPeceStateBadge" style="padding:2px 8px; border-radius:8px; background:rgba(148,163,184,0.15); color:#e2e8f0;">NEUTRAL</span>
+                </div>
+                <table id="localPeceRollTable" style="width:100%; border-collapse:collapse; font-size:10px;">
+                    <thead><tr style="color:#94a3b8;">
+                        <th>Time</th><th>PE day</th><th>PE bar</th><th>CE day</th><th>CE bar</th><th>PE−CE bar</th><th>OI PCR</th><th>Fut</th>
+                    </tr></thead>
+                    <tbody id="localPeceRollBody"><tr><td colspan="8">Waiting for polls…</td></tr></tbody>
+                </table>
             </div>
             <div id="tab1DhanOICard" class="card" style="border:1px solid #38bdf8; background:rgba(56, 189, 248, 0.03);">
                 <div style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:10px; border-bottom:1px solid var(--border-subtle); padding-bottom:10px; margin-bottom:14px;">
@@ -9177,26 +9193,40 @@ input[type=checkbox],input[type=radio] { min-width:14px; min-height:14px; }
         function updateLocalPeceMomentumUI(m) {
             if (!m || typeof m !== "object") return;
             const fmt = (v) => (v === null || v === undefined || Number.isNaN(Number(v)) ? "—" : Number(v).toFixed(2));
-            const state = String(m.state || "NEUTRAL");
-            const neg = Number(m.neg_streak_polls || 0);
-            const pos = Number(m.pos_streak_polls || 0);
-            const streak = neg > 0 ? `−${neg}` : pos > 0 ? `+${pos}` : "0";
+            const opt = String(m.opt_state || m.state || "NEUTRAL");
             const badge = document.getElementById("localPeceStateBadge");
             if (badge) {
-                badge.textContent = state;
-                const bear = state.indexOf("BEAR") >= 0;
-                const bull = state.indexOf("BULL") >= 0;
+                badge.textContent = opt.replace(/_/g, " ");
+                const bear = opt.indexOf("BEAR") >= 0 || opt.indexOf("EXHAUSTION") >= 0;
+                const bull = opt.indexOf("BULL") >= 0;
                 badge.style.background = bear ? "rgba(248,113,113,0.2)" : bull ? "rgba(52,211,153,0.2)" : "rgba(148,163,184,0.15)";
                 badge.style.color = bear ? "#fca5a5" : bull ? "#6ee7b7" : "#e2e8f0";
             }
             const set = (id, text) => { const el = document.getElementById(id); if (el) el.textContent = text; };
+            const mode = String(m.mode || "log_only");
+            set("localPeceMode", mode.replace(/_/g, " "));
+            set("localPeceFutQuad", m.fut_quadrant || "—");
+            set("localPeceOptState", opt.replace(/_/g, " "));
+            set("localPeceBuyGate", m.buy_gate || (mode === "log_only" ? "LOG" : "ALLOW"));
+            set("localPeceSellGate", m.sell_gate || (mode === "log_only" ? "LOG" : "ALLOW"));
             set("localPeceAge", m.age_seconds != null ? fmt(m.age_seconds) : "—");
-            set("localPece5m", fmt(m.pe_ce_5m_sum));
-            set("localPeceStreak", streak);
-            set("localPecePe5m", fmt(m.put_5m_sum));
+            set("localPece5m", fmt(m.pe_ce_5m_sum ?? m.net_5m));
+            set("localPecePe5m", fmt(m.put_5m_sum ?? m.pe_5m));
+            set("localPeceCe5m", fmt(m.call_5m_sum ?? m.ce_5m));
+            set("localPeceSlope", fmt(m.pe_10m_ols_slope));
+            set("localPeceCusum", `${fmt(m.cusum_dn)}/${fmt(m.cusum_up)}`);
+            set("localPeceOipcr", fmt(m.oi_pcr));
+            set("localPeceVolpcr", fmt(m.vol_pcr));
             set("localPeceFut", fmt(m.fut_oi_day));
-            set("localPeceRibbonState", state.replace(/_/g, " "));
-            set("localPeceRibbon5m", `5m ${fmt(m.pe_ce_5m_sum)}L`);
+            set("localPeceRibbonState", opt.replace(/_/g, " "));
+            set("localPeceRibbon5m", `5m ${fmt(m.pe_ce_5m_sum ?? m.net_5m)}L`);
+            const body = document.getElementById("localPeceRollBody");
+            const rows = m.recent_rows || [];
+            if (body) {
+                body.innerHTML = rows.length ? rows.map((r) => `<tr>
+                    <td>${r.time}</td><td>${fmt(r.put_day)}</td><td>${fmt(r.put_bar)}</td><td>${fmt(r.call_day)}</td>
+                    <td>${fmt(r.call_bar)}</td><td>${fmt(r.pe_ce_bar)}</td><td>${fmt(r.oi_pcr)}</td><td>${fmt(r.fut_ltp)}</td></tr>`).join("") : "<tr><td colspan='8'>Waiting for polls…</td></tr>";
+            }
         }
 
         async function updateDhanOIMetricsUI() { return fetchDhanOISnapshot(); }

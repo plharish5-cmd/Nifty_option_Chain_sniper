@@ -2115,11 +2115,15 @@ class DhanBroker:
                     # Dhan has also returned flat top-of-book keys on some builds.
                     bid = bid if bid is not None else q.get("best_bid_price") or q.get("buy_price")
                     ask = ask if ask is not None else q.get("best_ask_price") or q.get("sell_price")
+                    oi = q.get("oi") if q.get("oi") is not None else q.get("open_interest")
+                    prev_oi = q.get("previous_oi") if q.get("previous_oi") is not None else q.get("prev_oi")
                     out[str(sid)] = {
                         "bid": float(bid) if bid not in (None, "") else None,
                         "ask": float(ask) if ask not in (None, "") else None,
                         "last_price": (float(q["last_price"])
                                        if q.get("last_price") not in (None, "") else None),
+                        "oi": float(oi) if oi not in (None, "") else None,
+                        "previous_oi": float(prev_oi) if prev_oi not in (None, "") else None,
                     }
             self._backoff_delay = 3.0
             self._backoff_until = 0.0
@@ -2898,7 +2902,11 @@ class QuantTerminalBackend:
                 ((self.cfg.get("scanner") or {}).get("local_pece_momentum") or {})
             )
             self.local_pece_momentum = bind_pece_momentum_tracker(lm_cfg)
-            self.dhan_oi.pece_momentum_hook = self.local_pece_momentum.ingest_snapshot
+
+            def _pece_ingest_hook(snap, fut_ctx=None):
+                return self.local_pece_momentum.ingest_snapshot(snap, fut_ctx=fut_ctx)
+
+            self.dhan_oi.pece_momentum_hook = _pece_ingest_hook
         except Exception as exc:
             log.debug("local_pece_momentum disabled: %s", exc)
             self.local_pece_momentum = None
@@ -5889,6 +5897,17 @@ class QuantTerminalBackend:
 
     async def _build_live_telemetry(self) -> Dict[str, Any]:
         self.inst_mgr.ensure_loaded()
+        if self.broker.is_configured() and getattr(self, "local_pece_momentum", None):
+            try:
+                active_fut = self.inst_mgr.get_active_future_contract()
+                if active_fut and active_fut.get("security_id"):
+                    fut_sid = int(active_fut["security_id"])
+                    qmap = await self.broker.get_marketfeed_quote({"NSE_FNO": [fut_sid]})
+                    from analyst.pece_fut_quote_8510 import fut_from_quote_map
+
+                    self.dhan_oi._pece_fut_ctx = fut_from_quote_map(qmap, fut_sid)
+            except Exception as exc:
+                log.debug("PE-CE fut quote attach skipped: %s", exc)
         await asyncio.to_thread(self.dhan_oi.get_dhan_oi_bias)
         now_dt = datetime.now(IST)
 
@@ -11226,6 +11245,28 @@ class QuantTerminalBackend:
                     "error": err_msg,
                     "rejection_reason": "Directional Bias: SHORT_ONLY active (all CE / Long orders blocked)"
                 }
+
+            try:
+                from analyst.pece_momentum_gate_8510 import evaluate_pece_entry_gate, record_pece_gate_audit
+
+                pece_gate = evaluate_pece_entry_gate(
+                    self,
+                    strategy_id=sid,
+                    side=str(side or "BUY").upper(),
+                )
+                record_pece_gate_audit(self, pece_gate, sid, str(side or "BUY").upper())
+                if pece_gate.get("blocks_trade"):
+                    msg = str(pece_gate.get("reason") or "PE-CE local gate blocked")
+                    log.warning("PE-CE gate blocked %s %s: %s", sid, side, msg)
+                    return {
+                        "ok": False,
+                        "status": "REJECTED",
+                        "error": msg,
+                        "rejection_reason": msg,
+                        "local_pece_momentum": pece_gate,
+                    }
+            except Exception as exc:
+                log.debug("PE-CE entry gate skipped: %s", exc)
 
             # ── ALGO-ONLY GATE ───────────────────────────────────────────────
             # Enforced here rather than in the HTTP route so that EVERY caller

@@ -20,7 +20,8 @@ def _ingest_series(tracker: PeCeMomentumTracker, rows):
         else:
             hm, put_l, call_l, fut = row
         snap = snapshot_from_day_cumulative(DAY, hm, put_l, call_l, fut_lakh=fut)
-        tracker.ingest_snapshot(snap)
+        fut_ctx = {"fut_oi_chg_day": fut, "fut_ltp": 26000.0} if fut is not None else None
+        tracker.ingest_snapshot(snap, fut_ctx=fut_ctx)
 
 
 def test_dec30_morning_flow_slope_streak():
